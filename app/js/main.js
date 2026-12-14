@@ -1,0 +1,214 @@
+/*
+ * main.js — Starts Web Nova: service worker and update prompt, offline
+ * banner, theme, and the hash router that picks the screen.
+ *
+ * Start-up is cache-first: the last-known profile is shown at once from
+ * localStorage, then fresh data loads in the background ("boot").
+ *
+ * Routes
+ *   Not signed in:      #/signin
+ *   Waiting/setting up: #/setup/1 … #/setup/6, #/waiting
+ *   Member:             #/today, #/progress, #/team, #/me
+ *   Manager:            #/board, #/tasks, #/review, #/team, #/settings
+ */
+import * as api from './api.js';
+import { store } from './store.js';
+import { h, mount, icon, toast, confirmDialog } from './ui.js';
+import { renderSignIn } from './views/signin.js';
+import { renderSetup } from './views/setup.js';
+import { renderWaiting } from './views/waiting.js';
+import { renderMember } from './views/member.js';
+import { renderManager } from './views/manager.js';
+
+const ACCENTS = { blue: '#2f5bd3', teal: '#0f7b6c', violet: '#7a4cc2', amber: '#a4500f', magenta: '#b0306a', green: '#3d6b1f' };
+
+/** Shared state and helpers handed to every screen. */
+const app = {
+  me: store.get('me'),
+  options: store.get('options'),
+  go(hash) {
+    if (location.hash === hash) render();
+    else location.hash = hash;
+  },
+  render: () => render(),
+  refresh: () => refreshBoot(),
+  setMe(me) {
+    app.me = me;
+    store.set('me', me);
+    applyPersonalStyle();
+  },
+  signedIn(token, me, options) {
+    store.set('token', token);
+    app.options = options;
+    store.set('options', options);
+    app.setMe(me);
+    const next = store.get('afterSignIn');
+    store.del('afterSignIn');
+    app.go(next || '#/');
+  },
+  async signOut() {
+    const waiting = api.queueSize();
+    if (waiting) {
+      const ok = await confirmDialog('Sign out with unsent changes?',
+        `${waiting} change${waiting === 1 ? ' is' : 's are'} still waiting to be sent. If you sign out now, ${waiting === 1 ? 'it' : 'they'} will be lost.`,
+        'Sign out anyway', true);
+      if (!ok) return;
+    }
+    try { await api.send('signOut', {}); } catch { /* signing out locally is enough if offline */ }
+    localSignOut();
+  }
+};
+
+function localSignOut() {
+  store.clearAccount();
+  app.me = null;
+  app.options = null;
+  applyPersonalStyle();
+  location.hash = '#/signin';
+  render();
+}
+
+// ---- Theme and accent ------------------------------------------------------
+function applyPersonalStyle() {
+  const theme = app.me?.theme || 'system';
+  if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+  else document.documentElement.removeAttribute('data-theme');
+  const accent = ACCENTS[app.me?.accent] || ACCENTS.blue;
+  document.documentElement.style.setProperty('--accent', accent);
+}
+
+// ---- Router ------------------------------------------------------------------
+function parts() {
+  return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+}
+
+function render() {
+  const root = document.getElementById('app');
+  const [route, arg] = parts();
+  const token = store.get('token');
+
+  if (!token) {
+    if (route && route !== 'signin') store.set('afterSignIn', location.hash);
+    if (route !== 'signin') { history.replaceState(null, '', '#/signin'); }
+    return renderSignIn(root, app);
+  }
+
+  const me = app.me;
+  if (!me) {
+    return mount(root, h('div', { class: 'boot-splash' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), h('span', null, 'Loading your day…')));
+  }
+
+  if (me.status === 'pending') {
+    const done = me.setup_step || 0;
+    if (route === 'setup') {
+      const step = Math.min(Math.max(Number(arg) || 1, 1), Math.min(done + 1, 6));
+      return renderSetup(root, app, step);
+    }
+    if (done < 6) return app.go(`#/setup/${done + 1}`);
+    if (route !== 'waiting') history.replaceState(null, '', '#/waiting');
+    return renderWaiting(root, app);
+  }
+
+  if (me.is_manager) return renderManager(root, app, route || 'board');
+  return renderMember(root, app, route || 'today');
+}
+
+async function refreshBoot() {
+  if (!store.get('token')) return;
+  try {
+    const d = await api.read('boot');
+    app.options = d.options;
+    store.set('options', d.options);
+    app.setMe(d.me);
+    render();
+  } catch (e) {
+    if (e.code === 'OFFLINE') { if (!app.me) render(); return; }
+    if (e.code !== 'AUTH_REQUIRED' && e.code !== 'UPDATE_REQUIRED') toast(e.message, 'error');
+  }
+}
+
+// ---- Banners: offline and update ------------------------------------------------
+const banners = { offline: null, update: null };
+
+function showBanners() {
+  const root = document.getElementById('banners');
+  const items = [];
+  if (banners.update) items.push(banners.update);
+  if (banners.offline) items.push(banners.offline);
+  mount(root, items);
+}
+
+function updateOfflineBanner() {
+  const n = api.queueSize();
+  if (api.isOnline() && !n) { banners.offline = null; showBanners(); return; }
+  const text = !api.isOnline()
+    ? `You're offline. Changes are kept on this device${n ? ` (${n} waiting)` : ''} and sent when you're back.`
+    : `Sending ${n} saved change${n === 1 ? '' : 's'}…`;
+  banners.offline = h('div', { class: 'banner banner-offline', role: 'status' }, icon(api.isOnline() ? 'refresh' : 'offline', 18), h('span', null, text));
+  showBanners();
+}
+
+let swReg = null;
+function showUpdateBanner() {
+  if (banners.update) return;
+  const btn = h('button', { class: 'btn btn-small btn-light', type: 'button', onclick: applyUpdate }, 'Refresh');
+  banners.update = h('div', { class: 'banner banner-update', role: 'status' }, h('span', null, 'A new version is ready.'), btn);
+  showBanners();
+}
+
+function applyUpdate() {
+  if (swReg && swReg.waiting) swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+  else location.reload();
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    swReg = reg;
+    if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner();
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      if (!w) return;
+      w.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner();
+      });
+    });
+    // Look for a new version every 30 minutes and whenever the app returns to the front.
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => { /* the app still works without offline support */ });
+
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  });
+}
+
+// ---- API events --------------------------------------------------------------------
+api.events.addEventListener('online', updateOfflineBanner);
+api.events.addEventListener('offline', updateOfflineBanner);
+api.events.addEventListener('queue', updateOfflineBanner);
+api.events.addEventListener('auth', () => {
+  if (!store.get('token')) return;
+  toast('Your session has ended. Please sign in again.', 'error');
+  store.clearAccount();
+  app.me = null;
+  location.hash = '#/signin';
+  render();
+});
+api.events.addEventListener('update', () => {
+  if (swReg) swReg.update().catch(() => {});
+  showUpdateBanner();
+});
+api.events.addEventListener('failed', (e) => toast(`Couldn't save "${e.detail.label}": ${e.detail.message}`, 'error'));
+
+// ---- Start ---------------------------------------------------------------------------------
+applyPersonalStyle();
+registerServiceWorker();
+window.addEventListener('hashchange', render);
+updateOfflineBanner();
+render();
+refreshBoot();
+api.flush();

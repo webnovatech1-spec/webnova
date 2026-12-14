@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Web Nova">
+  <!-- Web Nova icon: a four-point "nova" star on near-black. -->
+  <rect width="512" height="512" rx="112" fill="#0b0d0f"/>
+  <path d="M256 96 C270 200 312 242 416 256 C312 270 270 312 256 416 C242 312 200 270 96 256 C200 242 242 200 256 96 Z" fill="#ffffff"/>
+  <circle cx="372" cy="140" r="22" fill="#d5dbe0"/>
+</svg>

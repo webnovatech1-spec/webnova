@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!--
+  make-icons.html — Makes the PNG app icons from the Web Nova SVG icon.
+  Open this file in Chrome, click each Download button, and put the files in
+  app/icons/ (same names). You only need it if you change the icon; the
+  current PNGs are already in the repository.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Nova: make icons</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #d5dbe0; color: #0b0d0f; margin: 0; padding: 32px; }
+    main { max-width: 720px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 24px; }
+    .row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid #c3cad1; }
+    canvas { border-radius: 12px; width: 96px; height: 96px; }
+    button { min-height: 44px; padding: 8px 16px; border-radius: 10px; border: none; background: #0b0d0f; color: #fff; font-weight: 600; cursor: pointer; }
+    code { background: #eef1f3; padding: 2px 6px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Web Nova icons</h1>
+  <p>Click each button to download the PNG. Upload the files to <code>app/icons/</code> on GitHub, replacing the old ones.</p>
+  <div id="list"></div>
+</main>
+<script>
+  // The icon, full-bleed (no rounded corners): phones add their own mask.
+  const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+    <rect width="512" height="512" fill="#0b0d0f"/>
+    <path d="M256 96 C270 200 312 242 416 256 C312 270 270 312 256 416 C242 312 200 270 96 256 C200 242 242 200 256 96 Z" fill="#ffffff"/>
+    <circle cx="372" cy="140" r="22" fill="#d5dbe0"/></svg>`;
+  const SIZES = [
+    { name: 'icon-192.png', size: 192 },
+    { name: 'icon-512.png', size: 512 },
+    { name: 'apple-touch-icon.png', size: 180 }
+  ];
+  const img = new Image();
+  img.onload = () => {
+    const list = document.getElementById('list');
+    SIZES.forEach(({ name, size }) => {
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      c.getContext('2d').drawImage(img, 0, 0, size, size);
+      const b = document.createElement('button');
+      b.textContent = `Download ${name} (${size}×${size})`;
+      b.onclick = () => c.toBlob((blob) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }, 'image/png');
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.append(c, b);
+      list.append(row);
+    });
+  };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SVG);
+</script>
+</body>
+</html>
