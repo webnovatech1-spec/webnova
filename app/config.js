@@ -8,6 +8,6 @@
  * This file is public (GitHub Pages). Never put a password or key here.
  */
 self.WEBNOVA_CONFIG = {
-  API_URL: 'PASTE_YOUR_WEB_APP_URL_HERE',
+  API_URL: 'https://script.google.com/macros/s/AKfycbxeA2fkWF_a2KuFPRHyZznvYlOMa23DV6FLjTx7KlXaPLdGzkbqYIB4w_qLaYCLbGk/exec',
   APP_VERSION: '1.0.0'
 };
