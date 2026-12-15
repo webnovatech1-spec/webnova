@@ -107,6 +107,11 @@ export function fmtHours(h) {
   return `${Math.round(h * 100) / 100} h`;
 }
 
+/** 1200 -> "$1,200" (US dollars, whole numbers) */
+export function fmtMoney(n) {
+  return '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
+}
+
 function toDate(d) {
   return d instanceof Date ? d : new Date(d);
 }

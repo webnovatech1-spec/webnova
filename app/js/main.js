@@ -109,7 +109,7 @@ function render() {
     return renderWaiting(root, app);
   }
 
-  if (me.is_manager) return renderManager(root, app, route || 'board');
+  if (me.is_manager) return renderManager(root, app, route || 'board', arg);
   return renderMember(root, app, route || 'today');
 }
 

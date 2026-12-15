@@ -71,7 +71,12 @@ const ICONS = {
   book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
   switch: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
   calendar: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
-  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  idea: 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z',
+  heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z',
+  flag: 'M4 22V15M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z',
+  note: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  wrap: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'
 };
 
 /** An inline SVG icon. filled: also fill the shape (used for a starred task). */
@@ -237,6 +242,24 @@ export function card(title, ...children) {
 /** Empty state: what to do next. */
 export function empty(title, text) {
   return h('div', { class: 'empty' }, h('p', { class: 'empty-title' }, title), text ? h('p', { class: 'muted' }, text) : null);
+}
+
+/**
+ * A short celebration in the person's accent colour (about 1.2 seconds).
+ * Nothing moves when the device asks for reduced motion; the message is
+ * still announced to screen readers.
+ */
+export function celebrate(message) {
+  const live = h('p', { class: 'sr-only', role: 'status' }, message);
+  document.body.appendChild(live);
+  setTimeout(() => live.remove(), 3000);
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const burst = h('div', { class: 'celebrate', 'aria-hidden': 'true' },
+    h('div', { class: 'celebrate-ring' }),
+    h('p', { class: 'celebrate-text' }, message),
+    Array.from({ length: 12 }, (_, i) => h('span', { class: 'celebrate-dot', style: { '--a': `${i * 30}deg` } })));
+  document.body.appendChild(burst);
+  setTimeout(() => burst.remove(), 1300);
 }
 
 /** Put a button into a "working" state while a promise runs. */
