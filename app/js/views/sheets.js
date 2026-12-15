@@ -1,7 +1,10 @@
 /*
  * sheets.js — The member's bottom-sheet forms:
- *  - plusMenu: the floating + button (Add task, Add time). Logging ideas,
- *    shout-outs and blockers join it in milestone 3.
+ *  - plusMenu: the floating + button: Add task, Add time, Log an idea,
+ *    Give a shout-out, Flag a blocker.
+ *  - ideaSheet, shoutoutSheet, blockerSheet: those three forms.
+ *  - notesSheet: the private notes thread with the manager, with a send box
+ *    (also used for "Ask for help" on a stuck task).
  *  - addTaskSheet: title, project, optional due date, estimate presets.
  *    The task goes into today's plan.
  *  - blockSheet: add, edit or remove a time block, for today or the
@@ -14,8 +17,8 @@
  */
 import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js';
 import { getDay, act, startBlock } from '../day.js';
-import { serverNow } from '../api.js';
-import { dateKey, addDaysKey, fmtDay, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
+import { serverNow, read } from '../api.js';
+import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -34,15 +37,170 @@ const savedText = (r, done) => (r.queued ? 'Saved on this device. It will be sen
 
 // ---- The + button ----------------------------------------------------------------------
 export function plusMenu(app) {
+  const item = (ic, title, text, fn) => h('button', { type: 'button', class: 'menu-item', onclick: () => { s.close(); fn(); } },
+    icon(ic, 22), h('span', null, h('strong', null, title), h('span', { class: 'muted small' }, text)));
   const s = openSheet({
     title: 'Add',
     body: h('div', { class: 'menu-list' },
-      h('button', { type: 'button', class: 'menu-item', onclick: () => { s.close(); addTaskSheet(app); } },
-        icon('tasks', 22), h('span', null, h('strong', null, 'Add task'), h('span', { class: 'muted small' }, 'It goes into today\'s plan.'))),
-      h('button', { type: 'button', class: 'menu-item', onclick: () => { s.close(); addTimeFromMenu(app); } },
-        icon('clock', 22), h('span', null, h('strong', null, 'Add time'), h('span', { class: 'muted small' }, 'Something the timer didn\'t catch.')))),
+      item('tasks', 'Add task', 'It goes into today\'s plan.', () => addTaskSheet(app)),
+      item('clock', 'Add time', 'Something the timer didn\'t catch.', () => addTimeFromMenu(app)),
+      item('idea', 'Log an idea', 'Something that could help the team or a client.', () => ideaSheet()),
+      item('heart', 'Give a shout-out', 'Thank a teammate. 3 a week.', () => shoutoutSheet()),
+      item('flag', 'Flag a blocker', 'Something is stopping a task.', () => blockerSheet())),
     actions: [{ label: 'Close' }]
   });
+}
+
+const textArea = (max, rows = 3) => h('textarea', { class: 'input', maxlength: String(max), rows: String(rows) });
+
+/** "12 / 140" under a text box. */
+function counter(input, max) {
+  const el = h('p', { class: 'field-hint counter', 'aria-live': 'polite' }, `0 / ${max}`);
+  input.addEventListener('input', () => { el.textContent = `${input.value.length} / ${max}`; });
+  return el;
+}
+
+// ---- Log an idea -------------------------------------------------------------------------
+export function ideaSheet() {
+  if (!needDay()) return;
+  const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off' });
+  const why = textArea(300);
+  const err = errorLine();
+  openSheet({
+    title: 'Log an idea',
+    body: [field('Your idea', title), field('Why it helps (optional)', why), counter(why, 300),
+      h('p', { class: 'field-hint' }, 'Your manager sees new ideas and can adopt them.'), err],
+    actions: [
+      { label: 'Cancel' },
+      {
+        label: 'Save idea', kind: 'primary', onClick: async () => {
+          err.textContent = '';
+          const t = title.value.trim();
+          if (!t) { err.textContent = 'Please write your idea in a few words.'; return false; }
+          const r = await act('logIdea', { title: t, why: why.value.trim() }, 'Log an idea');
+          if (!r.ok) { err.textContent = r.message; return false; }
+          toast(savedText(r, 'Idea saved. Thank you!'));
+          return true;
+        }
+      }
+    ]
+  });
+}
+
+// ---- Give a shout-out --------------------------------------------------------------------
+export async function shoutoutSheet() {
+  if (!needDay()) return;
+  let data;
+  try { data = await read('getTeammates'); } catch (e) { toast(e.code === 'OFFLINE' ? 'Shout-outs need a connection. Try again when you\'re online.' : e.message, 'error'); return; }
+  if (!data.teammates.length) { toast('There are no teammates to thank yet.'); return; }
+  if (data.shoutouts_left <= 0) { toast('You\'ve given 3 shout-outs this week. More next week.'); return; }
+  const to = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a teammate'),
+    data.teammates.map((t) => h('option', { value: t.id }, t.name)));
+  const text = textArea(200);
+  const err = errorLine();
+  openSheet({
+    title: 'Give a shout-out',
+    body: [field('To', to), field('What did they do?', text), counter(text, 200),
+      h('p', { class: 'field-hint' }, `The whole team sees shout-outs. You have ${data.shoutouts_left} left this week.`), err],
+    actions: [
+      { label: 'Cancel' },
+      {
+        label: 'Send shout-out', kind: 'primary', onClick: async () => {
+          err.textContent = '';
+          if (!to.value) { err.textContent = 'Please choose a teammate.'; return false; }
+          if (!text.value.trim()) { err.textContent = 'Please write a few words.'; return false; }
+          const r = await act('giveShoutout', { to_id: to.value, text: text.value.trim() }, 'Give a shout-out');
+          if (!r.ok) { err.textContent = r.message; return false; }
+          toast(savedText(r, 'Shout-out sent.'));
+          return true;
+        }
+      }
+    ]
+  });
+}
+
+// ---- Flag a blocker ------------------------------------------------------------------------
+/** blockerSheet(task): task is optional (then the person chooses one). */
+export function blockerSheet(task) {
+  const d = needDay();
+  if (!d) return;
+  const open = [...(d.plan || []), ...(d.open_tasks || [])].filter((t) => ['open', 'in_progress'].includes(t.status));
+  if (!task && !open.length) { toast('There are no open tasks to flag.'); return; }
+  const sel = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a task'),
+    open.map((t) => h('option', { value: t.id, selected: task && task.id === t.id }, t.title)));
+  const reason = chips({ label: 'What\'s stopping it?', options: (d.block_reasons || []).map((r) => ({ key: r.key, label: r.label })) });
+  const detail = h('input', { class: 'input', type: 'text', maxlength: '200', autocomplete: 'off' });
+  const err = errorLine();
+  openSheet({
+    title: 'Flag a blocker',
+    body: [task ? h('p', null, h('strong', null, task.title)) : field('Task', sel), reason.el,
+      field('One line about it', detail), h('p', { class: 'field-hint' }, 'Your manager sees this on the Morning board.'), err],
+    actions: [
+      { label: 'Cancel' },
+      {
+        label: 'Flag blocker', kind: 'primary', onClick: async () => {
+          err.textContent = '';
+          const id = task ? task.id : sel.value;
+          if (!id) { err.textContent = 'Please choose a task.'; return false; }
+          if (!reason.get()) { err.textContent = 'Please choose what\'s stopping it.'; return false; }
+          if (!detail.value.trim()) { err.textContent = 'Please write one line about the blocker.'; return false; }
+          const stopTimer = d.current && d.current.type === 'task' && d.current.task_id === id;
+          const r = await act('flagBlocker', { task_id: id, reason: reason.get(), detail: detail.value.trim() }, 'Flag a blocker', (dd) => {
+            [...(dd.plan || []), ...(dd.open_tasks || [])].forEach((t) => { if (t.id === id) t.status = 'blocked'; });
+          });
+          if (!r.ok) { err.textContent = r.message; return false; }
+          toast(savedText(r, stopTimer ? 'Blocker flagged. The timer keeps running until you switch.' : 'Blocker flagged. Your manager will see it.'));
+          return true;
+        }
+      }
+    ]
+  });
+}
+
+// ---- Notes with the manager -------------------------------------------------------------------
+/**
+ * notesSheet({ prefill }): the whole thread and a send box. Opening it marks
+ * the manager's notes as read.
+ */
+export async function notesSheet({ prefill = '' } = {}) {
+  if (!needDay()) return;
+  let thread = [];
+  try { thread = (await read('getNotes')).notes || []; } catch (e) {
+    if (e.code !== 'OFFLINE') { toast(e.message, 'error'); return; }
+  }
+  const unread = thread.filter((n) => n.from === 'manager' && !n.read).map((n) => n.id);
+  const box = textArea(500, 3);
+  box.value = prefill;
+  const err = errorLine();
+  openSheet({
+    title: 'Notes with your manager',
+    body: [
+      thread.length ? h('ul', { class: 'thread' }, thread.map(noteBubble)) : h('p', { class: 'muted' }, 'No notes yet. Only you and your manager see this thread.'),
+      field('Write to your manager', box), counter(box, 500), err
+    ],
+    actions: [
+      { label: 'Close', onClick: () => { if (unread.length) act('readNotes', { ids: unread }, 'Mark notes as read', (dd) => { dd.notes_unread = []; }); return true; } },
+      {
+        label: 'Send', kind: 'primary', onClick: async () => {
+          err.textContent = '';
+          if (!box.value.trim()) { err.textContent = 'Please write your note first.'; return false; }
+          const r = await act('sendNote', { text: box.value.trim(), read_ids: unread }, 'Send a note', (dd) => { dd.notes_unread = []; });
+          if (!r.ok) { err.textContent = r.message; return false; }
+          toast(savedText(r, 'Sent to your manager.'));
+          return true;
+        }
+      }
+    ]
+  });
+}
+
+/** One note in a thread. */
+export function noteBubble(n) {
+  const who = n.from === 'manager' ? 'Manager' : 'You';
+  const kind = { kudos: 'Kudos', nudge: 'Reminder', review_comment: 'Review', blocker_reply: 'About a blocker' }[n.kind];
+  return h('li', { class: 'bubble ' + (n.from === 'manager' ? 'bubble-them' : 'bubble-me') },
+    h('p', { class: 'bubble-meta' }, `${who}${kind ? ' · ' + kind : ''} · ${fmtDate(n.created_at)}, ${fmtTime(n.created_at)}`),
+    h('p', { class: 'bubble-text' }, n.text));
 }
 
 function addTimeFromMenu(app) {
@@ -53,13 +211,14 @@ function addTimeFromMenu(app) {
 }
 
 // ---- Add task --------------------------------------------------------------------------
-export function addTaskSheet(app) {
+/** addTaskSheet(app, prefill): prefill { title, project_id } is optional (used by "Split it"). */
+export function addTaskSheet(app, prefill = {}) {
   const d = needDay();
   if (!d) return;
-  const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off' });
+  const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off', value: prefill.title || '' });
   const project = h('select', { class: 'input' },
     h('option', { value: '' }, 'Choose a project'),
-    (d.projects || []).map((p) => h('option', { value: p.id }, p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name)));
+    (d.projects || []).map((p) => h('option', { value: p.id, selected: prefill.project_id === p.id }, p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name)));
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
   const est = chips({ label: 'Estimate', options: PRESET_OPTIONS });
   const err = errorLine();

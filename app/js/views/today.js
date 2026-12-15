@@ -8,34 +8,54 @@
  *  - Work mode (after check-in): "Now working on" with the timer shared by
  *    all devices, Switch task / Break / Meeting / Learning, the rest of the
  *    plan, and the automatic day log. Plan and Work can be switched by hand.
+ *  - Wrap-up mode (the last hour of the shift, or "Start check-out"): the
+ *    check-out cards, in wrapup.js.
  *  - Leave day, "No shift right now" (overtime) and "Day done".
- *
- * Wrap-up and check-out arrive in milestone 3; until then a running timer
- * is stopped at shift end by the forgotten check-out rule.
+ *  - Always: the greeting with the previous day's highlight, and the
+ *    manager's unread notes with a reply box.
+ *  - A task that has carried over the "stuck" number of days shows a
+ *    warning with Split it, Ask for help and Flag a blocker.
+ *  - Work mode also shows the optional blocks chosen in setup: pipeline
+ *    numbers, client hunting, ideas and shout-outs.
+ *  - After a missing check-out, Plan mode asks to confirm that day's tasks.
  */
 import { h, mount, card, empty, icon, toast } from '../ui.js';
 import { pageHeader } from './shell.js';
-import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, dateKey } from '../fmt.js';
+import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, fmtMoney, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
 import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock } from '../day.js';
-import { addTaskSheet, blockSheet, leaveSheet, switchSheet, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
+import { addTaskSheet, blockSheet, leaveSheet, switchSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
+import { wrapMode, confirmCard } from './wrapup.js';
 
 const expanded = new Set(); // tasks showing the "hours today" presets
-const redraw = () => dayEvents.dispatchEvent(new Event('change'));
+// A redraw asked for by the screen itself (a mode change), even if the data is the same.
+const redraw = () => dayEvents.dispatchEvent(new CustomEvent('change', { detail: { force: true } }));
+let replyText = ''; // the reply box under the manager's notes, kept across redraws
 
 export function renderToday(container, app) {
   const off = () => {
     dayEvents.removeEventListener('change', draw);
     dayEvents.removeEventListener('error', onError);
   };
-  function draw() {
+  let last = '';
+  function draw(e) {
     if (!container.isConnected) return off();
     const d = getDay();
-    // Keep keyboard focus on the same control after redrawing.
-    const key = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    // The minute refresh often brings the same data: don't redraw then, so
+    // nothing being typed is disturbed.
+    const sig = JSON.stringify(d) + '|' + (d ? modeFor(d) : '');
+    if (sig === last && !(e && e.detail && e.detail.force)) return;
+    last = sig;
+    // Keep keyboard focus (and the cursor in a text box) on the same control after redrawing.
+    const a = document.activeElement;
+    const key = a && a.dataset ? a.dataset.key : null;
+    const sel = a && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
     mount(container, d ? view(d, app) : [header(app, null), card(null, h('p', { class: 'muted' }, 'Loading your day…'))]);
-    if (key) { const el = container.querySelector(`[data-key="${key}"]`); if (el) el.focus(); }
+    if (key) {
+      const el = container.querySelector(`[data-key="${key}"]`);
+      if (el) { el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (_) { /* not a text box */ } }
+    }
   }
   function onError(e) {
     if (!container.isConnected) return off();
@@ -61,38 +81,100 @@ function header(app, d) {
   return pageHeader(`${greeting(now)}${first ? ', ' + first : ''}`, sub);
 }
 
+/** The previous work day's highlight: its outcome line, or what they learned. Never invented. */
+function highlight(d) {
+  const hl = d.highlight;
+  if (!hl || !hl.text) return null;
+  const yesterday = hl.work_date === addDaysKey(d.work_date, -1);
+  const when = yesterday ? 'Yesterday' : `On ${fmtDay(hl.work_date)}`;
+  const label = hl.kind === 'outcome' ? `${yesterday ? 'Yesterday\'s' : 'Your'} highlight${yesterday ? '' : ' on ' + fmtDay(hl.work_date)}: ` : `${when} you learned: `;
+  return h('p', { class: 'highlight' }, icon(hl.kind === 'outcome' ? 'star' : 'book', 16, hl.kind === 'outcome'), h('span', null, label, h('strong', null, hl.text)));
+}
+
+/** The manager's unread notes, with a reply box. */
+function notesCard(d) {
+  const notes = d.notes_unread || [];
+  if (!notes.length) return null;
+  const ids = notes.map((n) => n.id);
+  const box = h('textarea', { class: 'input', rows: '2', maxlength: '500', 'data-key': 'note-reply', 'aria-label': 'Reply to your manager' });
+  box.value = replyText;
+  box.addEventListener('input', () => { replyText = box.value; });
+  const send = async () => {
+    const text = box.value.trim();
+    if (!text) { toast('Write your reply first.'); box.focus(); return; }
+    const r = await act('sendNote', { text, read_ids: ids }, 'Reply to your manager', (dd) => { dd.notes_unread = []; });
+    if (r.ok) { replyText = ''; toast(r.queued ? 'Saved on this device. It will be sent when you\'re back online.' : 'Reply sent.'); }
+  };
+  return h('section', { class: 'card notes-card', 'aria-label': 'Notes from your manager' },
+    h('h2', { class: 'card-title' }, icon('note', 18), ' From your manager'),
+    h('ul', { class: 'thread' }, [...notes].reverse().map(noteBubble)),
+    box,
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn btn-primary btn-small', 'data-key': 'note-send', onclick: send }, 'Reply'),
+      h('button', {
+        type: 'button', class: 'btn btn-ghost btn-small', 'data-key': 'note-ok',
+        onclick: () => act('readNotes', { ids }, 'Mark notes as read', (dd) => { dd.notes_unread = []; })
+      }, 'Got it'),
+      h('button', { type: 'button', class: 'btn-link small', onclick: () => notesSheet() }, 'See all notes')));
+}
+
 function view(d, app) {
   const day = d.day || {};
-  const parts = [header(app, d)];
+  const parts = [header(app, d), highlight(d), notesCard(d)];
   if (day.leave) parts.push(leaveCard(d));
   else if (day.checkout_at) parts.push(dayDone(d));
   else if (d.overtime && !day.checkin_at) parts.push(offDay(d));
-  else if (!day.checkin_at) parts.push(missingNotice(d), ...planMode(d, app, true));
+  else if (!day.checkin_at) parts.push(missingNotice(d), confirmCard(d), ...planMode(d, app, true));
   else {
     const mode = modeFor(d);
     parts.push(modeSwitch(d, mode));
-    parts.push(...(mode === 'plan' ? planMode(d, app, false) : workMode(d, app)));
+    if (mode === 'plan') parts.push(confirmCard(d), ...planMode(d, app, false));
+    else if (mode === 'wrap') parts.push(wrapMode(d));
+    else parts.push(...workMode(d, app));
   }
   parts.push(prevDayCard(d, app));
   return parts;
 }
 
-function modeFor(d) {
-  const m = store.get('todayMode');
-  return m && m.date === d.work_date ? m.mode : 'work';
+/** The mode the time of day suggests: Wrap-up from the last hour of the shift. */
+function autoMode(d) {
+  const day = d.day || {};
+  if (day.checkin_at && !day.checkout_at && d.wrap_from && serverNow() >= new Date(d.wrap_from)) return 'wrap';
+  return 'work';
 }
 
-function setMode(date, mode) {
-  store.set('todayMode', { date, mode });
-  redraw();
+/** A mode picked by hand holds until the time of day suggests a different one. */
+function modeFor(d) {
+  const auto = autoMode(d);
+  const m = store.get('todayMode');
+  return m && m.date === d.work_date && m.auto === auto ? m.mode : auto;
 }
+
+function setMode(d, mode) {
+  store.set('todayMode', { date: d.work_date, mode, auto: autoMode(d) });
+  redraw();
+  window.scrollTo({ top: 0 });
+}
+
+const MODE_LABEL = { plan: 'Plan', work: 'Work', wrap: 'Wrap-up' };
 
 function modeSwitch(d, mode) {
   return h('div', { class: 'seg', role: 'group', 'aria-label': 'Today mode' },
-    ['plan', 'work'].map((m) => h('button', {
+    ['plan', 'work', 'wrap'].map((m) => h('button', {
       type: 'button', class: 'seg-btn' + (m === mode ? ' on' : ''), 'aria-pressed': String(m === mode), 'data-key': 'mode-' + m,
-      onclick: () => setMode(d.work_date, m)
-    }, m === 'plan' ? 'Plan' : 'Work')));
+      onclick: () => setMode(d, m)
+    }, MODE_LABEL[m])));
+}
+
+/** "This has carried over 3 days…" with three ways forward. */
+function stuckWarning(t, d, app) {
+  if (!d.stuck_days || (t.carryover_count || 0) < d.stuck_days || !['open', 'in_progress'].includes(t.status)) return null;
+  return h('div', { class: 'stuck', role: 'note' },
+    h('p', null, icon('alert', 16), ` This has carried over ${t.carryover_count} days. Split it, ask for help or flag a blocker?`),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => addTaskSheet(app, { title: `${t.title} (part 2)`.slice(0, 120), project_id: t.project_id }) }, 'Split it'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => notesSheet({ prefill: `I need help with "${t.title}". ` }) }, 'Ask for help'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => blockerSheet(t) }, 'Flag a blocker')));
 }
 
 const byTop3 = (list) => [...(list || [])].sort((a, b) => (b.is_top3 ? 1 : 0) - (a.is_top3 ? 1 : 0));
@@ -106,6 +188,7 @@ function taskMeta(t, withLogged) {
   const bits = [];
   if (t.project_name) bits.push(t.project_name);
   if (t.due_date) bits.push(t.overdue ? h('span', { class: 'text-alert' }, icon('alert', 14), ` Overdue, was due ${fmtDay(t.due_date)}`) : `Due ${fmtDay(t.due_date)}`);
+  if (t.status === 'blocked') bits.push(h('span', { class: 'pill pill-alert' }, 'Blocked'));
   if (t.priority === 'urgent') bits.push(h('span', { class: 'pill pill-alert' }, 'Urgent'));
   if (t.priority === 'high') bits.push(h('span', { class: 'pill pill-warn' }, 'High'));
   if (t.estimate_h === null || t.estimate_h === undefined) bits.push(h('span', { class: 'pill pill-warn' }, 'Needs an estimate'));
@@ -142,7 +225,7 @@ function toggleTop3(t, d) {
     (dd) => { const x = findIn(dd, t.id); if (x) x.is_top3 = on; });
 }
 
-function planItem(t, d) {
+function planItem(t, d, app) {
   const star = h('button', {
     type: 'button', class: 'star' + (t.is_top3 ? ' on' : ''), 'aria-pressed': String(!!t.is_top3), 'data-key': 'star-' + t.id,
     'aria-label': `Top 3: ${t.title}`, onclick: () => toggleTop3(t, d)
@@ -176,7 +259,7 @@ function planItem(t, d) {
 
   return h('li', { class: 'task' + (t.is_top3 ? ' task-top3' : '') },
     h('div', { class: 'task-row' }, star, taskText(t), remove),
-    estimate, hours, hoursRow);
+    estimate, hours, hoursRow, stuckWarning(t, d, app));
 }
 
 function openItem(t) {
@@ -204,7 +287,7 @@ function planMode(d, app, beforeStart) {
 
   const out = [
     card('Today\'s plan', summary,
-      plan.length ? h('ul', { class: 'task-list' }, plan.map((t) => planItem(t, d)))
+      plan.length ? h('ul', { class: 'task-list' }, plan.map((t) => planItem(t, d, app)))
         : empty('Nothing planned yet', 'Add tasks from Open tasks below, or with the + button.'),
       h('p', { class: 'small muted' }, 'Star up to 3 tasks as your Top 3. Estimates lock once you start working on a task.'),
       h('div', { class: 'row-actions' },
@@ -249,7 +332,69 @@ function missingNotice(d) {
 // ---- Work mode ------------------------------------------------------------------------------
 
 function workMode(d, app) {
-  return [nowCard(d, app), planListWork(d, app), card('Day log', ...dayLogBody(d.log || [], d.work_date, !!(d.day && d.day.overtime), app))];
+  return [
+    nowCard(d, app),
+    planListWork(d, app),
+    ...optionalBlocks(d),
+    card('Day log', ...dayLogBody(d.log || [], d.work_date, !!(d.day && d.day.overtime), app)),
+    h('div', { class: 'start-block' },
+      h('button', { type: 'button', class: 'btn btn-ghost btn-block', 'data-key': 'start-checkout', onclick: () => setMode(d, 'wrap') },
+        icon('wrap', 18), 'Start check-out'),
+      d.wrap_from ? h('p', { class: 'small muted center' }, `Wrap-up opens by itself at ${fmtTime(d.wrap_from)}.`) : null)
+  ];
+}
+
+/** A labelled progress bar: "Proposals 12 of 30". */
+function meter(label, value, target, fmt = String) {
+  const pct = target ? Math.min(100, Math.round((value / target) * 100)) : 0;
+  return h('div', { class: 'goal' },
+    h('p', { class: 'meter-label' }, h('span', null, label), h('span', null, target ? `${fmt(value)} of ${fmt(target)}` : fmt(value))),
+    target ? h('div', { class: 'meter-bar', role: 'progressbar', 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) },
+      h('span', { style: { width: pct + '%' } })) : null);
+}
+
+const IDEA_STATUS = { new: 'New', adopted: 'Adopted', later: 'Not now' };
+
+/** The optional Today blocks the person chose in setup. */
+function optionalBlocks(d) {
+  const on = d.today_blocks || {};
+  const out = [];
+  const n = d.numbers;
+  if (n && on.pipeline) {
+    const p = n.pipeline_month;
+    out.push(card('Pipeline this month',
+      meter('Quality proposals', p.proposals, n.target_proposals),
+      meter('Revenue (new + previous clients)', p.value_new + p.value_previous, n.target_revenue, fmtMoney),
+      h('p', { class: 'small muted' }, `Replies or interviews ${p.replies} · Deals won ${p.deals_won}. You add today's numbers at check-out.`)));
+  }
+  if (n && n.hunting_on) {
+    const x = n.hunting_month;
+    out.push(card('Client hunting this month',
+      h('dl', { class: 'facts facts-4' },
+        h('dt', null, 'Leads'), h('dd', null, String(x.leads)),
+        h('dt', null, 'Messages'), h('dd', null, String(x.messages)),
+        h('dt', null, 'Replies'), h('dd', null, String(x.replies)),
+        h('dt', null, 'Calls or meetings'), h('dd', null, String(x.meetings)))));
+  }
+  if (on.ideas) {
+    const ideas = d.ideas || [];
+    out.push(card('Your ideas',
+      ideas.length ? h('ul', { class: 'plain-list' }, ideas.map((i) => h('li', { class: 'idea-row' },
+        h('span', null, i.title), h('span', { class: 'pill' + (i.status === 'adopted' ? ' pill-accent' : '') }, IDEA_STATUS[i.status] || i.status))))
+        : h('p', { class: 'muted small' }, 'Ideas you log show here with what happened to them.'),
+      h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => ideaSheet() }, icon('idea', 16), 'Log an idea'))));
+  }
+  if (on.shoutouts) {
+    const got = d.shoutouts_received || [];
+    out.push(card('Shout-outs',
+      got.length ? h('ul', { class: 'plain-list' }, got.map((s) => h('li', { class: 'shout-row' },
+        icon('heart', 16), h('span', null, h('strong', null, s.from_name || 'A teammate'), `: ${s.text}`))))
+        : h('p', { class: 'muted small' }, 'Shout-outs you receive show here.'),
+      h('div', { class: 'row-actions' }, h('button', {
+        type: 'button', class: 'btn btn-ghost btn-small', disabled: !d.shoutouts_left, onclick: () => shoutoutSheet()
+      }, icon('heart', 16), d.shoutouts_left ? `Give a shout-out (${d.shoutouts_left} left this week)` : 'No shout-outs left this week'))));
+  }
+  return out;
 }
 
 function nowCard(d, app) {
@@ -297,11 +442,12 @@ function planListWork(d, app) {
       taskText(t, true),
       t.id === curTask ? h('span', { class: 'pill pill-accent' }, 'Running')
         : isOpenTask(t) ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'start-' + t.id, onclick: () => startBlock('task', t) }, icon('play', 16), 'Start')
-          : h('span', { class: 'pill' }, 'Done')));
+          : h('span', { class: 'pill' }, 'Done')),
+    stuckWarning(t, d, app));
   return card('Today\'s plan',
     plan.length ? h('ul', { class: 'task-list' }, plan.map(row)) : empty('Nothing planned yet', 'Switch to Plan to add tasks, or use the + button.'),
     h('div', { class: 'row-actions' },
-      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => setMode(d.work_date, 'plan') }, icon('edit', 16), 'Edit plan'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => setMode(d, 'plan') }, icon('edit', 16), 'Edit plan'),
       h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => addTaskSheet(app) }, icon('plus', 16), 'Add task')));
 }
 
@@ -381,5 +527,7 @@ function dayDone(d) {
   return card(null,
     h('p', { class: 'big-title' }, 'Day done'),
     h('p', { class: 'muted' }, `Checked out at ${fmtTime(d.day.checkout_at)}${d.day.checkout_source === 'auto' ? ' (automatically, the check-out was missing)' : ''}. Worked ${fmtMin(worked)}.`),
-    done.length ? h('ul', { class: 'plain-list' }, done.map((t) => h('li', null, icon('check', 16), ' ', t.title))) : null);
+    done.length ? h('ul', { class: 'plain-list' }, done.map((t) => h('li', null, icon('check', 16), ' ', t.title))) : null,
+    d.day.learned ? h('p', { class: 'small' }, h('strong', null, 'You learned: '), d.day.learned) : null,
+    h('p', { class: 'small muted' }, 'Nothing more to do today. See you next shift.'));
 }
