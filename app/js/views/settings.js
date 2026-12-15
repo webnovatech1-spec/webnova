@@ -52,6 +52,28 @@ export function renderSettings(container, app) {
     return s;
   }
 
+  /** "One-time code" button: creates a sign-in code to give the person in person. */
+  function codeButton(p) {
+    const btn = h('button', { type: 'button', class: 'btn btn-small btn-ghost' }, icon('key', 16), 'One-time code');
+    btn.addEventListener('click', () => busy(btn, async () => {
+      try {
+        const d = await api.send('mgrIssueCode', { user_id: p.id });
+        const who = p.name || d.email;
+        await dialog({
+          title: `Sign-in code for ${who}`,
+          body: h('div', { class: 'stack-tight' },
+            h('p', { class: 'code-display', 'aria-label': 'Code ' + d.code.split('').join(' ') }, d.code),
+            h('p', null, `Give this to ${who} in person. It works once, for ${d.expires_in_minutes} minutes, with 5 tries.`),
+            h('p', { class: 'muted small' }, `On the sign-in screen they choose "I already have a code" and use ${d.email}.`)),
+          actions: [{ label: 'Done', kind: 'primary', value: true }]
+        });
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    }));
+    return btn;
+  }
+
   // ---- Sign-ups waiting -------------------------------------------------------
   function pendingSection() {
     const list = data.pending || [];
@@ -108,7 +130,7 @@ export function renderSettings(container, app) {
           h('p', { class: 'muted small' }, `Asked for: ${roleLabel(p.role)}${p.created_at ? ' · signed up ' + fmtDate(p.created_at) : ''}`)),
         finished ? null : h('span', { class: 'pill pill-warn' }, `Setup step ${p.setup_step || 0} of 6`)),
       h('dl', { class: 'facts facts-compact' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-      h('div', { class: 'person-actions' }, h('label', { class: 'inline-label' }, 'Role', role), approve, reject));
+      h('div', { class: 'person-actions' }, h('label', { class: 'inline-label' }, 'Role', role), approve, reject, codeButton(p)));
   }
 
   // ---- People -------------------------------------------------------------------
@@ -129,22 +151,7 @@ export function renderSettings(container, app) {
     });
     role.disabled = !active;
 
-    const codeBtn = h('button', { type: 'button', class: 'btn btn-small btn-ghost' }, icon('key', 16), 'One-time code');
-    codeBtn.addEventListener('click', () => busy(codeBtn, async () => {
-      try {
-        const d = await api.send('mgrIssueCode', { user_id: p.id });
-        await dialog({
-          title: `Sign-in code for ${p.name}`,
-          body: h('div', { class: 'stack-tight' },
-            h('p', { class: 'code-display', 'aria-label': 'Code ' + d.code.split('').join(' ') }, d.code),
-            h('p', null, `Give this to ${p.name} in person. It works once, for ${d.expires_in_minutes} minutes, with 5 tries.`),
-            h('p', { class: 'muted small' }, `On the sign-in screen they choose "I already have a code" and use ${d.email}.`)),
-          actions: [{ label: 'Done', kind: 'primary', value: true }]
-        });
-      } catch (e) {
-        toast(e.message, 'error');
-      }
-    }));
+    const codeBtn = codeButton(p);
 
     const resetBtn = h('button', { type: 'button', class: 'btn btn-small btn-ghost' }, 'Reset sessions');
     resetBtn.addEventListener('click', async () => {
