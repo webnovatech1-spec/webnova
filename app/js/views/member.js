@@ -1,14 +1,16 @@
 /*
- * member.js — The team member app: Today, Progress, Team and Me.
+ * member.js — The team member app: Today, Progress, Team and Me, plus the
+ * floating + button on every tab.
  *
- * Milestone 1 provides the frame, a simple Today header and sign-out.
- * Plan, Work and Wrap-up modes arrive in milestones 2 and 3; Progress, Team
- * and the full Me tab in milestone 4.
+ * Today (Plan and Work modes) is in today.js; the + button's forms are in
+ * sheets.js. Wrap-up arrives in milestone 3; Progress, Team and the full
+ * Me tab in milestone 4.
  */
 import { h, card, empty, icon } from '../ui.js';
 import { renderShell, pageHeader } from './shell.js';
-import { fmtDate, fmtHHMM, greeting } from '../fmt.js';
-import { serverNow } from '../api.js';
+import { fmtHHMM } from '../fmt.js';
+import { renderToday } from './today.js';
+import { plusMenu } from './sheets.js';
 
 const TABS = [
   { route: 'today', label: 'Today', icon: 'today' },
@@ -20,18 +22,12 @@ const TABS = [
 export function renderMember(root, app, route) {
   const tab = TABS.find((t) => t.route === route) ? route : 'today';
   if (tab !== route) history.replaceState(null, '', '#/today');
-  const views = { today, progress, team, me };
-  renderShell(root, { tabs: TABS, active: tab, content: views[tab](app) });
-}
-
-function today(app) {
-  const me = app.me;
-  const now = serverNow();
-  const first = (me.name || '').split(' ')[0];
-  return h('div', { class: 'stack' },
-    pageHeader(`${greeting(now)}${first ? ', ' + first : ''}`,
-      `${fmtDate(now)} · Shift ${fmtHHMM(me.shift_start)} – ${fmtHHMM(me.shift_end)} · Break ${fmtHHMM(me.break_start)} (${me.break_minutes} min)`),
-    card(null, empty('Your Today screen is on its way', 'Planning, the timer and check-out arrive in the next update. You\'re all set up.')));
+  const content = h('div', { class: 'stack' });
+  const fab = h('button', { type: 'button', class: 'fab', 'aria-label': 'Add a task or time', onclick: () => plusMenu(app) }, icon('plus', 28));
+  renderShell(root, { tabs: TABS, active: tab, content, fab });
+  if (tab === 'today') return renderToday(content, app);
+  const views = { progress, team, me };
+  content.append(views[tab](app));
 }
 
 function progress() {

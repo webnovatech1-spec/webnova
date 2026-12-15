@@ -2,12 +2,13 @@
  * manager.js — The manager app frame: Morning board, Tasks, Review queue,
  * Team and Settings.
  *
- * Milestone 1 provides Settings (sign-ups, people, one-time codes, email
- * count). The other tabs are filled in milestones 5 and 6.
+ * Settings (sign-ups, people, one-time codes, email count) and the Assign
+ * form in Tasks are ready. The other tabs are filled in milestones 5 and 6.
  */
 import { h, card, empty } from '../ui.js';
 import { renderShell, pageHeader } from './shell.js';
 import { renderSettings } from './settings.js';
+import { renderTasks } from './tasks.js';
 import { store } from '../store.js';
 
 const TABS = [
@@ -28,10 +29,10 @@ export function renderManager(root, app, route) {
   renderShell(root, { tabs, active: tab, content });
 
   if (tab === 'settings') return renderSettings(content, app);
-  const titles = { board: 'Morning board', tasks: 'Tasks', review: 'Review queue', team: 'Team' };
+  if (tab === 'tasks') return renderTasks(content, app);
+  const titles = { board: 'Morning board', review: 'Review queue', team: 'Team' };
   const notes = {
     board: 'Blockers, check-ins, ideas and alerts arrive in milestone 5.',
-    tasks: 'Every task across the team arrives in milestone 5.',
     review: 'Reviewing finished work arrives in milestone 5.',
     team: 'The team table and person pages arrive in milestone 6.'
   };

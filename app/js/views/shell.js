@@ -5,10 +5,10 @@
 import { h, mount, icon } from '../ui.js';
 
 /**
- * renderShell(root, { tabs: [{ route, label, icon, badge }], active, title, content })
- * content: an element (the screen).
+ * renderShell(root, { tabs: [{ route, label, icon, badge }], active, content, fab })
+ * content: an element (the screen). fab: optional floating button.
  */
-export function renderShell(root, { tabs, active, content }) {
+export function renderShell(root, { tabs, active, content, fab }) {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Main' },
     h('div', { class: 'nav-brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), h('span', null, 'Web Nova')),
     h('ul', { class: 'nav-list' }, tabs.map((t) =>
@@ -18,7 +18,7 @@ export function renderShell(root, { tabs, active, content }) {
           h('span', { class: 'nav-label' }, t.label),
           t.badge ? h('span', { class: 'badge', 'aria-label': `${t.badge} waiting` }, String(t.badge)) : null)))));
   const main = h('main', { class: 'main', id: 'main', tabindex: '-1' }, h('div', { class: 'content' }, content));
-  mount(root, h('div', { class: 'shell' }, nav, main));
+  mount(root, h('div', { class: 'shell' }, nav, main, fab || null));
 }
 
 /** Standard page header. */
