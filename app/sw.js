@@ -33,6 +33,8 @@ const SHELL = [
   'js/views/today.js',
   'js/views/sheets.js',
   'js/views/tasks.js',
+  'js/views/wrapup.js',
+  'js/views/team.js',
   'js/views/signin.js',
   'js/views/setup.js',
   'js/views/waiting.js',
