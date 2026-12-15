@@ -62,16 +62,26 @@ const ICONS = {
   close: 'M18 6L6 18M6 6l12 12',
   signout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   key: 'M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
-  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2'
+  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
+  plus: 'M12 5v14M5 12h14',
+  star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+  play: 'M7 4.5v15l12.5-7.5z',
+  coffee: 'M17 8h1a3 3 0 0 1 0 6h-1M3 8h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5zM7 2v3M11 2v3',
+  meeting: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM21 19v-1a4 4 0 0 0-3-3.9M15 4.1a3 3 0 0 1 0 5.8',
+  book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
+  switch: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
+  calendar: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'
 };
 
-export function icon(name, size = 22) {
+/** An inline SVG icon. filled: also fill the shape (used for a starred task). */
+export function icon(name, size = 22, filled = false) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', size);
   svg.setAttribute('height', size);
-  svg.setAttribute('fill', 'none');
+  svg.setAttribute('fill', filled ? 'currentColor' : 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '1.8');
   svg.setAttribute('stroke-linecap', 'round');
@@ -125,6 +135,47 @@ export function dialog({ title, body, actions }) {
     const first = panel.querySelector('button.btn-primary, button.btn-danger, button');
     if (first) first.focus();
   });
+}
+
+/**
+ * A bottom sheet (centred dialog on desktop) for forms.
+ * openSheet({ title, body, actions: [{ label, kind, onClick }] }) -> { close }
+ * onClick may be async; if it returns false the sheet stays open (for
+ * example, to show a validation message). Escape or a tap outside closes it.
+ */
+export function openSheet({ title, body, actions = [] }) {
+  const root = document.getElementById('overlay-root');
+  const previous = document.activeElement;
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  function close() {
+    root.replaceChildren();
+    document.removeEventListener('keydown', onKey);
+    if (previous && previous.focus) previous.focus();
+  }
+  document.addEventListener('keydown', onKey);
+  const titleId = 'sh-' + Math.random().toString(36).slice(2);
+  const buttons = actions.map((a) => {
+    const b = h('button', { type: 'button', class: 'btn ' + (a.kind === 'primary' ? 'btn-primary' : a.kind === 'danger' ? 'btn-danger-ghost' : 'btn-ghost') }, a.label);
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        const keep = a.onClick ? await a.onClick() : true;
+        if (keep !== false) close();
+      } finally {
+        b.disabled = false;
+      }
+    });
+    return b;
+  });
+  const panel = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+    h('h2', { id: titleId, class: 'sheet-title' }, title),
+    body ? h('div', { class: 'sheet-body stack-tight' }, body) : null,
+    buttons.length ? h('div', { class: 'sheet-actions' }, buttons) : null);
+  const backdrop = h('div', { class: 'backdrop', onclick: (e) => { if (e.target === backdrop) close(); } }, panel);
+  root.replaceChildren(backdrop);
+  const first = panel.querySelector('input, select, textarea, button');
+  if (first) first.focus();
+  return { close };
 }
 
 export function confirmDialog(title, text, confirmLabel = 'Confirm', danger = false) {

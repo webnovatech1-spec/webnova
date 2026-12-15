@@ -64,6 +64,49 @@ export function halfHours() {
   return out;
 }
 
+const hmFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** "2026-12-21" -> "Mon 21 Dec" */
+export function fmtDay(key) {
+  return fmtDate(key + 'T12:00:00+05:00');
+}
+
+/** Date -> "18:05" (Karachi), for time inputs. */
+export function hhmmOf(d) {
+  return hmFmt.format(toDate(d));
+}
+
+/** "2026-12-21" + 3 -> "2026-12-24" */
+export function addDaysKey(key, n) {
+  return dateKey(new Date(new Date(key + 'T12:00:00+05:00').getTime() + n * 86400000));
+}
+
+/**
+ * A time of day ("01:30") for a work day, as an ISO time. The work day runs
+ * from shift start − 3 hours (or midnight on a day without a shift), so
+ * "01:30" on a 6 pm – 2 am shift means 1:30 am the next calendar day.
+ */
+export function workTimeIso(workDate, hhmm, shiftStart) {
+  const toMin = (t) => { const [a, b] = t.split(':').map(Number); return a * 60 + b; };
+  const base = shiftStart ? (toMin(shiftStart) - 180 + 1440) % 1440 : 0;
+  const baseDay = shiftStart && toMin(shiftStart) < 180 ? addDaysKey(workDate, -1) : workDate;
+  const date = toMin(hhmm) >= base ? baseDay : addDaysKey(baseDay, 1);
+  return `${date}T${hhmm}:00+05:00`;
+}
+
+/** Milliseconds -> "1:05:09" */
+export function fmtElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  return `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
+/** 0.5 -> "0.5 h", 2 -> "2 h" */
+export function fmtHours(h) {
+  if (h === null || h === undefined || h === '') return '—';
+  return `${Math.round(h * 100) / 100} h`;
+}
+
 function toDate(d) {
   return d instanceof Date ? d : new Date(d);
 }
