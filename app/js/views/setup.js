@@ -8,6 +8,7 @@
  *
  * Steps: 1 About you · 2 Your hours · 3 Your goals · 4 Your Today screen ·
  *        5 Reminders · 6 Sharing and accent colour
+ * The Me tab reuses steps 1 and 3–6 (STEP_FORMS) to edit the answers later.
  */
 import * as api from '../api.js';
 import { drafts } from '../store.js';
@@ -76,6 +77,10 @@ export function renderSetup(root, app, step) {
   const first = form.querySelector('input, select, textarea, button.chip');
   if (first) first.focus();
 }
+
+/** The step forms, reused by the Me tab to edit the same answers (not step 2: only the manager changes hours). */
+export const STEP_FORMS = { 1: (me, opt) => step1(me, opt, {}), 3: (me, opt) => step3(me, opt, {}), 4: (me, opt) => step4(me, opt, {}),
+  5: (me, opt) => step5(me, opt, {}), 6: (me, opt) => step6(me, opt, {}) };
 
 // ---- Step 1: About you --------------------------------------------------------------
 function step1(me, opt, d) {
