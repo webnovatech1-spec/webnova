@@ -437,6 +437,46 @@ a.menu-item .pill { margin-left: auto; }
 @keyframes cel-text { 0% { transform: scale(.7); opacity: 0; } 20% { transform: scale(1.05); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes cel-dot { from { transform: rotate(var(--a)) translateY(0); opacity: 1; } to { transform: rotate(var(--a)) translateY(-150px); opacity: 0; } }
 
+/* ---- Milestone 4: Progress, Team board, Me ----------------------------------------------------- */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sub-title { font-size: 15px; font-weight: 600; margin: 6px 0 0; }
+.stack-s { display: flex; flex-direction: column; gap: 6px; }
+.score-big { font-family: var(--font-head); font-size: 48px; font-weight: 700; line-height: 1; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+.score-of { font-size: 18px; font-weight: 600; color: var(--ink-2); }
+.breakdown { gap: 14px; }
+.comp-parts { margin-top: 6px; gap: 2px; }
+.comp-note { color: var(--warn-ink); background: var(--warn-bg); padding: 4px 8px; border-radius: 6px; margin: 6px 0 0; }
+.inline-dot { display: inline-block; width: 14px; height: 14px; vertical-align: -2px; }
+
+/* 12-week trend: one series in the accent colour; this week's bar is outlined ("so far"). */
+.trend { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2px; height: 160px; align-items: end; border-bottom: 1px solid var(--line); }
+.trend-col { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-radius: 4px; }
+.trend-col:hover, .trend-col:focus-visible { background: var(--panel-2); outline: none; }
+.trend-bar { width: 70%; max-width: 28px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.trend-now .trend-bar { background: transparent; border: 2px solid var(--accent); border-bottom: 0; }
+.trend-none { background: var(--line); }
+.trend-val { font-size: 12px; font-weight: 600; white-space: nowrap; margin-bottom: 2px; font-variant-numeric: tabular-nums; }
+.trend-x { position: absolute; bottom: -20px; font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+.trend-col:nth-child(odd):not(.trend-now) .trend-x { visibility: hidden; }
+.trend + * { margin-top: 18px; }
+.num-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 6px; }
+.num-table th, .num-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+
+/* Targets: the line marks where an even pace would be today. */
+.pace-bar { position: relative; overflow: visible; }
+.pace-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+
+/* Team board */
+.top-list { gap: 4px; }
+.top-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); }
+.top-me { background: var(--panel-2); }
+.top-pos { width: 24px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.top-name { flex: 1; font-weight: 600; }
+.top-score { font-family: var(--font-head); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.feed { gap: 10px; }
+.feed-item { display: flex; gap: 10px; align-items: flex-start; }
+.feed-item svg { flex: none; margin-top: 2px; }
+
 /* ---- Motion: off when the person asks for less motion ---------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
