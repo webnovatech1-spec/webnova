@@ -477,6 +477,74 @@ a.menu-item .pill { margin-left: auto; }
 .feed-item { display: flex; gap: 10px; align-items: flex-start; }
 .feed-item svg { flex: none; margin-top: 2px; }
 
+/* ---- Milestone 5: Morning board, Tasks, Review queue, Assign ---------------------------------- */
+.figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 560px) { .figs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .figs { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.fig { background: var(--panel); border-radius: var(--radius-sm); box-shadow: var(--shadow); padding: 12px 14px; border-top: 3px solid transparent; }
+.fig-alert { border-top-color: var(--alarm); }
+.fig-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.fig-value { font-family: var(--font-head); font-size: 28px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.fig-sub { font-size: 13px; color: var(--ink-2); }
+
+.all-clear { text-align: center; padding: 32px 16px; }
+.all-clear-big { font-family: var(--font-head); font-size: 44px; font-weight: 700; display: inline-flex; align-items: center; gap: 12px; color: var(--ink); }
+.all-clear-big svg { color: var(--accent); }
+
+.needs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.need { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
+.need:first-child { border-top: 0; padding-top: 4px; }
+.need-urgent { border-left: 4px solid var(--alarm); padding-left: 12px; }
+.need-head { display: flex; align-items: flex-start; gap: 8px; }
+.need-head svg { flex: none; margin-top: 3px; color: var(--ink-2); }
+.need-head p { flex: 1; }
+.need-head .pill { margin-left: 0; }
+.need-name { font-weight: 700; }
+.need-detail { color: var(--ink-2); }
+.outcome { font-size: 14px; margin-top: 4px; padding-left: 10px; border-left: 3px solid var(--line); }
+.task-note { font-size: 14px; color: var(--ink-2); margin-top: 2px; }
+.review-form { margin-top: 4px; }
+.review-form .btn-link { align-self: flex-start; padding-left: 0; }
+
+/* Tasks done per day: this week in the accent colour next to last week in grey (legend + table). */
+.dpd { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; height: 150px; border-bottom: 1px solid var(--line); margin: 8px 0 26px; }
+.dpd-col { position: relative; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 4px; }
+.dpd-col:hover, .dpd-col:focus-visible { background: var(--panel-2); outline: none; }
+.dpd-bars { height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+.dpd-bar { width: 30%; max-width: 22px; border-radius: 4px 4px 0 0; }
+.dpd-this { background: var(--accent); }
+.dpd-last { background: var(--ink-2); opacity: .45; }
+.dpd-x { position: absolute; bottom: -22px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--ink-2); }
+.legend { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.key-this { background: var(--accent); }
+.key-last { background: var(--ink-2); opacity: .45; margin-left: 10px; }
+
+/* Check-in grid */
+.grid-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.grid-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; min-height: 44px; border-radius: var(--radius-sm); background: var(--panel-2); text-decoration: none; border-left: 4px solid var(--line); }
+.grid-tile:hover { outline: 2px solid var(--line); }
+.grid-name { font-weight: 600; }
+.grid-status { font-size: 13px; color: var(--ink-2); }
+.grid-in { border-left-color: var(--accent); }
+.grid-done { border-left-color: var(--ink-2); }
+.grid-late { border-left-color: var(--alarm); }
+.grid-late .grid-status { color: var(--alarm); font-weight: 600; }
+.grid-warn { border-left-color: var(--warn-ink); background: var(--warn-bg); }
+.grid-warn .grid-status { color: var(--warn-ink); }
+
+/* Tasks filters */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filters select.input { width: auto; min-width: 150px; }
+.filters .field { margin: 0; }
+.task-pills .btn { margin-left: 4px; }
+/* Narrow phones: the header button and a task's pills move under the text instead of pushing the page sideways. */
+@media (max-width: 520px) {
+  .page-header { flex-wrap: wrap; }
+  .task-row { flex-wrap: wrap; }
+  .task-row .task-pills { width: 100%; justify-content: flex-start; }
+}
+
 /* ---- Motion: off when the person asks for less motion ---------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
