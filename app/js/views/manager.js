@@ -2,15 +2,18 @@
  * manager.js — The manager app frame: Morning board, Tasks, Review queue,
  * Team and Settings.
  *
- * Settings (sign-ups, people, one-time codes, email count), the Assign
- * form in Tasks, and a basic Team list with person pages (notes thread) are
- * ready. The other tabs are filled in milestones 5 and 6.
+ * Morning board is in morning.js, Tasks in tasks.js, the Review queue in
+ * review.js, Team in team.js (completed in milestone 6) and Settings in
+ * settings.js. Tab badges: tasks waiting for review, and sign-ups waiting
+ * for approval (from the last-known data).
  */
-import { h, card, empty } from '../ui.js';
-import { renderShell, pageHeader } from './shell.js';
+import { h } from '../ui.js';
+import { renderShell } from './shell.js';
 import { renderSettings } from './settings.js';
 import { renderTasks } from './tasks.js';
 import { renderTeam } from './team.js';
+import { renderMorning } from './morning.js';
+import { renderReview } from './review.js';
 import { store } from '../store.js';
 
 const TABS = [
@@ -24,19 +27,28 @@ const TABS = [
 export function renderManager(root, app, route, arg) {
   const tab = TABS.find((t) => t.route === route) ? route : 'board';
   if (tab !== route) history.replaceState(null, '', '#/board');
-  // Badge: sign-ups waiting, from the last-known Settings data.
   const pending = (store.get('cache:mgrPeople')?.pending || []).length;
-  const tabs = TABS.map((t) => (t.route === 'settings' && pending ? { ...t, badge: pending } : t));
+  const reviews = store.get('reviewCount') || 0;
+  const tabs = TABS.map((t) => (t.route === 'settings' && pending ? { ...t, badge: pending }
+    : t.route === 'review' && reviews ? { ...t, badge: reviews } : t));
   const content = h('div', { class: 'stack' });
   renderShell(root, { tabs, active: tab, content });
 
-  if (tab === 'settings') return renderSettings(content, app);
-  if (tab === 'tasks') return renderTasks(content, app);
-  if (tab === 'team') return renderTeam(content, app, arg ? decodeURIComponent(arg) : '');
-  const titles = { board: 'Morning board', review: 'Review queue' };
-  const notes = {
-    board: 'Blockers, check-ins, ideas and alerts arrive in milestone 5.',
-    review: 'Reviewing finished work arrives in milestone 5.'
+  // Keep the Review queue badge in step when the board or the queue loads.
+  const onCounts = (n) => {
+    store.set('reviewCount', n);
+    const link = root.querySelector('a[href="#/review"]');
+    if (!link) return;
+    let badge = link.querySelector('.badge');
+    if (!n) { if (badge) badge.remove(); return; }
+    if (!badge) { badge = h('span', { class: 'badge' }); link.append(badge); }
+    badge.textContent = String(n);
+    badge.setAttribute('aria-label', `${n} waiting`);
   };
-  content.append(pageHeader(titles[tab]), card(null, empty('Coming soon', notes[tab] + ' Sign-ups and people are in Settings now.')));
+
+  if (tab === 'settings') return renderSettings(content, app);
+  if (tab === 'tasks') return renderTasks(content, app, arg ? decodeURIComponent(arg) : '');
+  if (tab === 'team') return renderTeam(content, app, arg ? decodeURIComponent(arg) : '');
+  if (tab === 'review') return renderReview(content, app, onCounts);
+  return renderMorning(content, app, onCounts);
 }

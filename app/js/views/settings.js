@@ -168,12 +168,25 @@ export function renderSettings(container, app) {
       api.enqueue('mgrDeactivate', { user_id: p.id }, `Deactivate ${p.name}`).catch((e) => { toast(e.message, 'error'); load(); });
     });
 
+    // "Can assign tasks": gives them an Assign tab (milestone 5).
+    const assign = h('input', { type: 'checkbox', class: 'switch-input', checked: !!p.can_assign, disabled: !active });
+    assign.addEventListener('change', () => {
+      const on = assign.checked;
+      p.can_assign = on; save();
+      api.enqueue('mgrSetCanAssign', { user_id: p.id, can_assign: on }, `Assign permission for ${p.name}`)
+        .then((r) => toast(r.queued ? 'Saved. It will be sent when you\'re back online.'
+          : on ? `${p.name} can now assign tasks (Assign tab).` : `${p.name} can no longer assign tasks.`))
+        .catch((e) => { toast(e.message, 'error'); load(); });
+    });
+
     return h('li', { class: 'person-row' + (active ? '' : ' person-inactive') },
       h('div', { class: 'person-main' },
         h('p', { class: 'person-name' }, p.name || p.email, p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
         h('p', { class: 'muted small' }, `${p.email}${p.shift_start ? ' · ' + fmtHHMM(p.shift_start) + ' – ' + fmtHHMM(p.shift_end) : ''}`)),
       h('span', { class: 'pill' + (active ? '' : ' pill-muted') }, statusText),
-      h('div', { class: 'person-actions' }, role, active ? [codeBtn, resetBtn, deactBtn] : null));
+      h('div', { class: 'person-actions' }, role,
+        active ? h('label', { class: 'switch inline-label' }, assign, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Can assign tasks') : null,
+        active ? [codeBtn, resetBtn, deactBtn] : null));
   }
 
   // ---- Email and account ---------------------------------------------------------

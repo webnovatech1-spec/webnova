@@ -189,6 +189,7 @@ function taskMeta(t, withLogged) {
   if (t.project_name) bits.push(t.project_name);
   if (t.due_date) bits.push(t.overdue ? h('span', { class: 'text-alert' }, icon('alert', 14), ` Overdue, was due ${fmtDay(t.due_date)}`) : `Due ${fmtDay(t.due_date)}`);
   if (t.status === 'blocked') bits.push(h('span', { class: 'pill pill-alert' }, 'Blocked'));
+  if (t.review_status === 'revisions' && t.status !== 'done') bits.push(h('span', { class: 'pill pill-warn' }, 'Revisions needed'));
   if (t.priority === 'urgent') bits.push(h('span', { class: 'pill pill-alert' }, 'Urgent'));
   if (t.priority === 'high') bits.push(h('span', { class: 'pill pill-warn' }, 'High'));
   if (t.estimate_h === null || t.estimate_h === undefined) bits.push(h('span', { class: 'pill pill-warn' }, 'Needs an estimate'));
@@ -201,7 +202,8 @@ function taskMeta(t, withLogged) {
 }
 
 function taskText(t, withLogged) {
-  return h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title), taskMeta(t, withLogged));
+  return h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title), taskMeta(t, withLogged),
+    t.note ? h('p', { class: 'task-note' }, `Note: ${t.note}`) : null);
 }
 
 function presetRow(label, value, onPick, key) {

@@ -1,0 +1,274 @@
+/*
+ * morning.js — The manager's Morning board, built to be read in 30 seconds.
+ *
+ *  - Six figures: checked in, blocked, overloaded, overdue tasks, new ideas,
+ *    and tasks done this week against the same days last week.
+ *  - Needs you now: blockers (reply, or reply and resolve; a blocker with no
+ *    reply for 2 hours goes to the top marked Waiting), burnout signals,
+ *    overloaded people, people not checked in 30 minutes after their shift
+ *    started (with Nudge), stuck tasks, and the email quota warning. Every
+ *    item has "Seen". "All clear" in large type when nothing needs you.
+ *  - New ideas (Adopt / Not now) and what people learned (Send kudos).
+ *  - Tasks done per day, this week next to last week, with a table view.
+ *  - The check-in grid: every active member's status today; a name opens
+ *    their page in Team.
+ * Shows the last-known board at once, then refreshes.
+ */
+import * as api from '../api.js';
+import { store } from '../store.js';
+import { h, mount, card, empty, toast, icon, openSheet, field } from '../ui.js';
+import { pageHeader } from './shell.js';
+import { fmtDay, fmtTime, fmtHours, dateKey } from '../fmt.js';
+
+const KEY = 'cache:mgrBoard';
+const GRID = {
+  late: { label: 'Not checked in', cls: 'grid-late' },
+  checkout_missing: { label: 'Check-out missing', cls: 'grid-warn' },
+  checked_in: { label: 'Checked in', cls: 'grid-in' },
+  not_due: { label: 'Not due yet', cls: '' },
+  checked_out: { label: 'Checked out', cls: 'grid-done' },
+  leave: { label: 'On leave', cls: '' },
+  holiday: { label: 'Holiday', cls: '' },
+  day_off: { label: 'Day off', cls: '' }
+};
+
+export function renderMorning(container, app, onCounts) {
+  let data = store.get(KEY);
+  const body = h('div', { class: 'stack' });
+  const refresh = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => load(true) }, icon('refresh', 18), 'Refresh');
+  mount(container, pageHeader('Morning board', fmtDay(dateKey(api.serverNow())), refresh), body);
+
+  const draw = () => {
+    if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
+    mount(body, figures(data.figures), needsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
+  };
+
+  async function load(manual) {
+    try {
+      await api.flush();
+      data = await api.read('mgrBoard');
+      store.set(KEY, data);
+      if (onCounts) onCounts(data.review_count);
+      draw();
+      if (manual) toast('Up to date.');
+    } catch (e) {
+      if (!data) mount(body, card(null, empty('Couldn\'t load the board', e.message)));
+      else if (e.code !== 'OFFLINE') toast(e.message, 'error');
+    }
+  }
+
+  /** Send an action; on success remove the item from the board at once. */
+  async function act(action, payload, label, done) {
+    try {
+      const r = await api.enqueue(action, payload, label);
+      if (r.queued) toast('Saved on this device. It will be sent when you\'re back online.');
+      if (done) done(r);
+      store.set(KEY, data);
+      draw();
+      return true;
+    } catch (e) {
+      toast(e.message, 'error');
+      return false;
+    }
+  }
+  const drop = (list, item) => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1); };
+
+  // ---- Six figures ----
+  function figures(f) {
+    const tile = (label, value, sub, alert) => h('div', { class: 'fig' + (alert ? ' fig-alert' : '') },
+      h('p', { class: 'fig-label' }, label), h('p', { class: 'fig-value' }, value), sub ? h('p', { class: 'fig-sub' }, sub) : null);
+    const later = [f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).join(' · ');
+    const diff = f.done_this_week - f.done_last_week;
+    return h('div', { class: 'figs' },
+      tile('Checked in', `${f.checked_in} of ${f.due_now}`, later || null, f.checked_in < f.due_now),
+      tile('Blocked', String(f.blocked), f.blocked ? 'open blockers' : null, f.blocked > 0),
+      tile('Overloaded', String(f.overloaded), f.overloaded ? 'people today' : null, f.overloaded > 0),
+      tile('Overdue tasks', String(f.overdue), null, f.overdue > 0),
+      tile('New ideas', String(f.new_ideas)),
+      tile('Done this week', String(f.done_this_week),
+        diff === 0 ? 'same as last week so far' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than last week so far`));
+  }
+
+  // ---- Needs you now ----
+  function needsCard() {
+    if (data.all_clear) {
+      return h('section', { class: 'card all-clear' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
+        h('p', { class: 'muted' }, 'Nothing needs you right now.'));
+    }
+    const n = data.needs;
+    const seenBtn = (list, item, payload) => h('button', { type: 'button', class: 'btn btn-ghost btn-small',
+      onclick: () => act('mgrSeen', payload, 'Mark as seen', () => drop(list, item)) }, 'Seen');
+    const personLink = (id, name) => h('a', { href: `#/team/${encodeURIComponent(id)}`, class: 'need-name' }, name);
+    const rows = [];
+
+    n.blockers.forEach((b) => {
+      const reply = h('textarea', { class: 'input', rows: '2', maxlength: '500', 'aria-label': `Reply to ${b.name}` });
+      const send = (resolve) => {
+        const text = reply.value.trim();
+        if (!text) { toast('Please write a short reply first.', 'error'); reply.focus(); return; }
+        act('mgrBlockerReply', { blocker_id: b.id, text, resolve }, resolve ? 'Reply and resolve' : 'Reply', () => {
+          if (resolve) { drop(n.blockers, b); data.figures.blocked = Math.max(0, data.figures.blocked - 1); }
+          else { b.replied = true; b.waiting = false; }
+          toast(resolve ? 'Reply sent and blocker resolved.' : 'Reply sent.');
+        });
+      };
+      rows.push(h('li', { class: 'need' + (b.waiting ? ' need-urgent' : '') },
+        h('div', { class: 'need-head' }, icon('flag', 18),
+          h('p', null, personLink(b.user_id, b.name), ` is blocked on "${b.task_title}"`),
+          b.waiting ? h('span', { class: 'pill pill-alert' }, 'Waiting') : b.replied ? h('span', { class: 'pill' }, 'Replied') : null),
+        h('p', { class: 'need-detail' }, `${b.reason}: ${b.detail}`),
+        h('p', { class: 'small muted' }, `Flagged ${fmtDay(b.created_at.slice(0, 10))}, ${fmtTime(b.created_at)}`),
+        reply,
+        h('div', { class: 'row-actions' },
+          h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => send(true) }, 'Reply and resolve'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => send(false) }, 'Reply only'),
+          seenBtn(n.blockers, b, { type: 'blocker_waiting', user_id: b.user_id, ref_id: b.id, work_date: data.today }))));
+    });
+
+    n.burnout.forEach((a) => {
+      const d = a.details || {};
+      const why = [];
+      if (d.low_energy_days >= 1) why.push(`energy ${d.energy_level} or lower for ${d.low_energy_days} working days running`);
+      if (d.hours_week > d.hours_limit) why.push(`${fmtHours(d.hours_week)} worked this week (more than ${d.hours_limit} h)`);
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('heart', 18), h('p', null, 'Check in with ', personLink(a.user_id, a.name), ': signs of burnout')),
+        h('p', { class: 'need-detail' }, why.join('; ') + '. Only you see this.'),
+        h('div', { class: 'row-actions' }, seenBtn(n.burnout, a, { alert_id: a.alert_id }))));
+    });
+
+    n.overload.forEach((a) => {
+      const d = a.details || {};
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('alert', 18), h('p', null, personLink(a.user_id, a.name), ' is overloaded today')),
+        h('p', { class: 'need-detail' }, `${fmtHours(d.planned_h)} planned, ${fmtHours(d.available_h)} available` + (d.overdue ? `, ${d.overdue} overdue` : '') + '.'),
+        h('div', { class: 'row-actions' },
+          h('a', { class: 'btn btn-ghost btn-small', href: `#/tasks/${encodeURIComponent(a.user_id)}` }, 'Open their tasks'),
+          seenBtn(n.overload, a, { alert_id: a.alert_id }))));
+    });
+
+    n.missing.forEach((m) => {
+      const nudge = h('button', { type: 'button', class: 'btn btn-primary btn-small', disabled: m.nudged }, m.nudged ? 'Nudged today' : 'Nudge');
+      nudge.addEventListener('click', () => nudgeSheet(m));
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('clock', 18), h('p', null, personLink(m.user_id, m.name), ' hasn\'t checked in')),
+        h('p', { class: 'need-detail' }, `Shift started at ${fmtTime(m.shift_start)}.`),
+        h('div', { class: 'row-actions' }, nudge,
+          seenBtn(n.missing, m, { type: 'missed_checkin', user_id: m.user_id, work_date: m.work_date }))));
+    });
+
+    n.stuck.forEach((a) => {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('tasks', 18), h('p', null, `"${a.task_title}" is stuck`)),
+        h('p', { class: 'need-detail' }, [personLink(a.user_id, a.name), `: carried over ${(a.details || {}).carried_over || 'several'} days.`]),
+        h('div', { class: 'row-actions' },
+          h('a', { class: 'btn btn-ghost btn-small', href: `#/tasks/${encodeURIComponent(a.user_id)}` }, 'Open their tasks'),
+          seenBtn(n.stuck, a, { alert_id: a.alert_id }))));
+    });
+
+    n.quota.forEach((a) => {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('alert', 18), h('p', null, 'Email quota')),
+        h('p', { class: 'need-detail' }, (a.details || {}).message || 'Most of today\'s email quota is used.'),
+        h('div', { class: 'row-actions' }, seenBtn(n.quota, a, { alert_id: a.alert_id }))));
+    });
+
+    if (!rows.length) {
+      return h('section', { class: 'card all-clear' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
+        h('p', { class: 'muted' }, 'Nothing needs you right now.'));
+    }
+    return card('Needs you now', h('ul', { class: 'needs' }, rows));
+  }
+
+  function nudgeSheet(m) {
+    const first = m.name.split(' ')[0];
+    const text = h('textarea', { class: 'input', rows: '3', maxlength: '500' });
+    text.value = `Hi ${first}, just checking in. Tap "Start my day" when you're ready.`;
+    openSheet({
+      title: `Nudge ${m.name}`,
+      body: [field('Message', text, 'It appears at the top of their Today screen, and goes by email. One nudge per person per day.')],
+      actions: [{ label: 'Cancel' }, {
+        label: 'Send nudge', kind: 'primary', onClick: async () => {
+          const ok = await act('mgrNudge', { user_id: m.user_id, text: text.value.trim() }, `Nudge ${m.name}`, () => { m.nudged = true; toast(`Nudge sent to ${first}.`); });
+          return ok;
+        }
+      }]
+    });
+  }
+
+  // ---- Ideas and learnings ----
+  function ideasCard() {
+    if (!data.ideas.length) return null;
+    return card('New ideas', h('ul', { class: 'needs' }, data.ideas.map((i) => h('li', { class: 'need' },
+      h('div', { class: 'need-head' }, icon('idea', 18), h('p', null, h('strong', null, i.title))),
+      i.why ? h('p', { class: 'need-detail' }, i.why) : null,
+      h('p', { class: 'small muted' }, `From ${i.name}, ${fmtDay(i.created_at.slice(0, 10))}`),
+      h('div', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => act('mgrIdea', { idea_id: i.id, status: 'adopted' }, 'Adopt idea',
+          () => { drop(data.ideas, i); data.figures.new_ideas = data.ideas.length; toast('Adopted. It shows on the team feed.'); }) }, 'Adopt'),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => act('mgrIdea', { idea_id: i.id, status: 'later' }, 'Not now',
+          () => { drop(data.ideas, i); data.figures.new_ideas = data.ideas.length; }) }, 'Not now'))))));
+  }
+
+  function learnedCard() {
+    if (!data.learned.length) return null;
+    return card('Learned today', h('ul', { class: 'needs' }, data.learned.map((l) => h('li', { class: 'need' },
+      h('div', { class: 'need-head' }, icon('book', 18), h('p', null, h('strong', null, l.name), ': ', l.text)),
+      h('div', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => kudosSheet(l) }, icon('heart', 16), 'Send kudos'))))));
+  }
+
+  function kudosSheet(l) {
+    const text = h('textarea', { class: 'input', rows: '3', maxlength: '500' });
+    openSheet({
+      title: `Kudos to ${l.name}`,
+      body: [h('p', { class: 'small muted' }, `They learned: ${l.text}`), field('Your message', text, 'Only they see it, at the top of their Today screen.')],
+      actions: [{ label: 'Cancel' }, {
+        label: 'Send kudos', kind: 'primary', onClick: async () => {
+          if (!text.value.trim()) { toast('Please write a short message.', 'error'); return false; }
+          return act('mgrSendNote', { user_id: l.user_id, kind: 'kudos', text: text.value.trim() }, `Kudos to ${l.name}`, () => toast('Kudos sent.'));
+        }
+      }]
+    });
+  }
+
+  draw();
+  load(false);
+}
+
+// ---- Tasks done per day: this week (accent) next to last week (grey), Monday to Saturday ----
+function chartCard(p, todayKey) {
+  if (!p) return null;
+  const max = Math.max(1, ...p.this_week, ...p.last_week);
+  const today = (new Date(todayKey + 'T12:00:00+05:00').getUTCDay() + 6) % 7; // Monday = 0 (Sunday = 6: the whole week)
+  const cols = p.labels.map((d, i) => {
+    const tw = i <= today ? p.this_week[i] : null, lw = p.last_week[i];
+    const name = `${d}: ${tw === null ? 'not yet' : tw} this week, ${lw} last week`;
+    return h('div', { class: 'dpd-col', role: 'listitem', tabindex: '0', title: name, 'aria-label': name },
+      h('div', { class: 'dpd-bars' },
+        h('span', { class: 'dpd-bar dpd-last', style: { height: (lw ? Math.max(3, lw / max * 100) : 0) + '%' } }),
+        h('span', { class: 'dpd-bar dpd-this', style: { height: (tw ? Math.max(3, tw / max * 100) : 0) + '%' } })),
+      h('span', { class: 'dpd-x' }, d));
+  });
+  const legend = h('p', { class: 'legend small' },
+    h('span', { class: 'key key-this', 'aria-hidden': 'true' }), 'This week ',
+    h('span', { class: 'key key-last', 'aria-hidden': 'true' }), 'Last week');
+  const table = h('details', { class: 'small' }, h('summary', null, 'Show numbers'),
+    h('table', { class: 'num-table' },
+      h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', null, 'This week'), h('th', null, 'Last week'))),
+      h('tbody', null, p.labels.map((d, i) => h('tr', null, h('td', null, d),
+        h('td', null, i <= today ? String(p.this_week[i]) : '—'), h('td', null, String(p.last_week[i])))))));
+  return card('Tasks done per day', legend, h('div', { class: 'dpd', role: 'list', 'aria-label': 'Tasks done per day, Monday to Saturday' }, cols), table);
+}
+
+// ---- Check-in grid ----
+function gridCard(grid) {
+  if (!grid.length) return card('Check-ins today', empty('No active team members yet', 'Approve sign-ups in Settings.'));
+  return card('Check-ins today', h('ul', { class: 'grid-list' }, grid.map((g) => {
+    const s = GRID[g.status] || { label: g.status, cls: '' };
+    let sub = s.label;
+    if (g.status === 'checked_in' || g.status === 'checked_out') sub += g.checkin_at ? `, ${fmtTime(g.checkin_at)}${g.checked_in_late ? ' (late)' : ''}` : '';
+    if (g.status === 'not_due' && g.shift_start) sub += `, starts ${fmtTime(g.shift_start)}`;
+    return h('li', null, h('a', { class: 'grid-tile ' + s.cls, href: `#/team/${encodeURIComponent(g.id)}` },
+      h('span', { class: 'grid-name' }, g.name), h('span', { class: 'grid-status' }, sub)));
+  })));
+}
