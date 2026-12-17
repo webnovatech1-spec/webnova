@@ -130,7 +130,7 @@ export function taskRow(t, today, opts) {
 }
 
 /**
- * The assign form. opts: { people, projects, action, withNote, onDone(task) }
+ * The assign form. opts: { people, projects, action, withNote, assigneeId (optional: chosen already), onDone(task) }
  * withNote: 'note' (the manager's note goes to the person's notes) or 'task'
  * (an assigner's note is kept on the task).
  */
@@ -138,7 +138,7 @@ export function assignSheet(opts) {
   if (!(opts.people || []).length) { toast('No active team members yet.', 'error'); return; }
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off' });
   const who = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a person'),
-    opts.people.map((p) => h('option', { value: p.id }, `${p.name} (${p.role_label})`)));
+    opts.people.map((p) => h('option', { value: p.id, selected: p.id === opts.assigneeId }, `${p.name} (${p.role_label})`)));
   const project = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a project'),
     (opts.projects || []).map((p) => h('option', { value: p.id }, p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name)));
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });

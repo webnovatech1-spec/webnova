@@ -46,7 +46,7 @@ export function renderManager(root, app, route, arg) {
     badge.setAttribute('aria-label', `${n} waiting`);
   };
 
-  if (tab === 'settings') return renderSettings(content, app);
+  if (tab === 'settings') return renderSettings(content, app, arg ? decodeURIComponent(arg) : '');
   if (tab === 'tasks') return renderTasks(content, app, arg ? decodeURIComponent(arg) : '');
   if (tab === 'team') return renderTeam(content, app, arg ? decodeURIComponent(arg) : '');
   if (tab === 'review') return renderReview(content, app, onCounts);

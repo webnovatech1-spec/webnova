@@ -1,7 +1,8 @@
 /*
  * me.js — The member's Me tab.
  *
- * Profile, working hours (read-only: only the manager changes them), what
+ * Profile, working hours (read-only: only the manager changes them; a
+ * change shows the date the new hours start), what
  * the Today screen shows (blocks on and off), goals, reminders, sharing
  * and accent colour, light or dark theme, the notes thread, and sign out
  * (which warns first if offline changes are still waiting).
@@ -12,7 +13,7 @@
 import * as api from '../api.js';
 import { h, card, icon, chips, openSheet, toast } from '../ui.js';
 import { pageHeader } from './shell.js';
-import { fmtHHMM } from '../fmt.js';
+import { fmtHHMM, fmtDay } from '../fmt.js';
 import { notesSheet } from './sheets.js';
 import { STEP_FORMS } from './setup.js';
 
@@ -55,6 +56,8 @@ export function renderMe(app) {
         h('dt', null, 'Shift'), h('dd', null, `${fmtHHMM(u.shift_start)} – ${fmtHHMM(u.shift_end)}`),
         h('dt', null, 'Break'), h('dd', null, `${fmtHHMM(u.break_start)} (${u.break_minutes} min)`),
         h('dt', null, 'Working days'), h('dd', null, list(u.working_days))),
+      u.hours_change ? h('p', { class: 'notice-warn small card-note' }, icon('clock', 16), h('span', null,
+        `These hours start on ${fmtDay(u.hours_change.from)}. Until then: ${fmtHHMM(u.hours_change.now.shift_start)} – ${fmtHHMM(u.hours_change.now.shift_end)}, ${list(u.hours_change.now.working_days)}.`)) : null,
       h('p', { class: 'small muted' }, 'Ask your manager if your hours change.')),
     card(null, head('My Today screen', 4),
       h('ul', { class: 'plain-list' }, blocks.map((b) => {

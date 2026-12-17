@@ -21,7 +21,8 @@ import { pageHeader } from './shell.js';
 import { fmtDay, fmtTime, fmtHours, dateKey } from '../fmt.js';
 
 const KEY = 'cache:mgrBoard';
-const GRID = {
+// Today's status labels (also used by the Team tab).
+export const GRID = {
   late: { label: 'Not checked in', cls: 'grid-late' },
   checkout_missing: { label: 'Check-out missing', cls: 'grid-warn' },
   checked_in: { label: 'Checked in', cls: 'grid-in' },

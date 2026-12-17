@@ -1,10 +1,14 @@
 /*
- * settings.js — Manager Settings (milestone 1 part):
+ * settings.js — Manager Settings. A row of section links at the top; this
+ * file draws the People section:
  *  - Sign-ups waiting for approval, with their setup answers, a role
  *    picker, Approve and Reject.
- *  - People: change role, one-time sign-in code, reset sessions, deactivate.
+ *  - People: change role, "Can assign tasks", one-time sign-in code, reset
+ *    sessions, deactivate; each name opens their page in Team.
  *  - Email: today's send count against the daily quota.
  *  - Account: sign out.
+ * Projects, Targets, Score weights, Holidays and launch, and Rules are in
+ * admin.js.
  *
  * Shows the last-known list at once, then refreshes from the server.
  * Changes are optimistic and go through the offline queue.
@@ -14,13 +18,24 @@ import { store } from '../store.js';
 import { h, mount, card, empty, dialog, confirmDialog, toast, icon, busy } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtDate } from '../fmt.js';
+import { renderAdmin } from './admin.js';
 
 const CACHE_KEY = 'cache:mgrPeople';
 
-export function renderSettings(container, app) {
-  let data = store.get(CACHE_KEY);
+// Settings sections (#/settings/<key>). "people" is this file; the rest are in admin.js.
+const SECTIONS = [
+  { key: 'people', label: 'People' }, { key: 'projects', label: 'Projects' }, { key: 'targets', label: 'Targets' },
+  { key: 'scores', label: 'Score weights' }, { key: 'calendar', label: 'Holidays and launch' }, { key: 'rules', label: 'Rules' }
+];
+
+export function renderSettings(container, app, section) {
+  const current = SECTIONS.some((s) => s.key === section) ? section : 'people';
+  const nav = h('nav', { class: 'subnav', 'aria-label': 'Settings sections' }, SECTIONS.map((s) =>
+    h('a', { href: `#/settings/${s.key}`, class: 'chip' + (s.key === current ? ' chip-on' : ''), 'aria-current': s.key === current ? 'page' : null }, s.label)));
   const body = h('div', { class: 'stack' });
-  mount(container, pageHeader('Settings', 'Sign-ups, people and email.'), body);
+  mount(container, pageHeader('Settings'), nav, body);
+  if (current !== 'people') { renderAdmin(body, app, current); return; }
+  let data = store.get(CACHE_KEY);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
@@ -181,7 +196,8 @@ export function renderSettings(container, app) {
 
     return h('li', { class: 'person-row' + (active ? '' : ' person-inactive') },
       h('div', { class: 'person-main' },
-        h('p', { class: 'person-name' }, p.name || p.email, p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
+        h('p', { class: 'person-name' }, active ? h('a', { href: `#/team/${encodeURIComponent(p.id)}` }, p.name || p.email) : (p.name || p.email),
+          p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
         h('p', { class: 'muted small' }, `${p.email}${p.shift_start ? ' · ' + fmtHHMM(p.shift_start) + ' – ' + fmtHHMM(p.shift_end) : ''}`)),
       h('span', { class: 'pill' + (active ? '' : ' pill-muted') }, statusText),
       h('div', { class: 'person-actions' }, role,

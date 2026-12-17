@@ -1,36 +1,42 @@
 /*
- * team.js — The manager's Team tab (milestone 3 part):
- *  - A basic list of active team members, showing who has unread replies.
- *  - A basic person page: profile facts and the private notes thread, with
- *    a send box (a note or kudos). Opening it marks their replies as read.
+ * team.js — The manager's Team tab.
  *
- * The full team table, key figures, the 1:1 summary and ratings arrive in
- * milestone 6. Shows the last-known list at once, then refreshes.
+ *  - One row per active member: score and change, delivery %, quality %,
+ *    hours this week, average energy and today's status. Hours over the
+ *    hours warning (default 45 a week) and average energy at or below the
+ *    burnout level (default 2) are flagged with a label, not colour alone.
+ *    Unread replies show next to the name.
+ *  - The score is this week's "so far" score once 3 working days are over;
+ *    before that, last week's final score, marked "last week".
+ *  - A table on wide screens; one card per person on phones.
+ *  - Each name opens the person page (person.js).
+ * Shows the last-known list at once, then refreshes.
  */
 import * as api from '../api.js';
 import { store } from '../store.js';
-import { h, mount, card, empty, toast, icon, chips } from '../ui.js';
+import { h, mount, card, empty, toast } from '../ui.js';
 import { pageHeader } from './shell.js';
-import { fmtHHMM, fmtDate, fmtTime } from '../fmt.js';
+import { fmtHours } from '../fmt.js';
+import { GRID } from './morning.js';
+import { renderPerson } from './person.js';
 
 const LIST_KEY = 'cache:mgrTeam';
-const FEEDBACK = { notes: 'Quick notes', one_on_one: '1:1s', both: 'Both' };
 
 export function renderTeam(container, app, personId) {
-  if (personId) return renderPerson(container, personId);
+  if (personId) return renderPerson(container, app, personId);
   let data = store.get(LIST_KEY);
   const body = h('div', { class: 'stack' });
-  mount(container, pageHeader('Team', 'Open a person to see your notes thread and send a note. The full team table arrives in a later update.'), body);
+  mount(container, pageHeader('Team', 'How everyone is doing this week. Open a name for their page.'), body);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
     const people = data.people || [];
-    mount(body, card(null, people.length
-      ? h('ul', { class: 'plain-list menu-list' }, people.map((p) => h('li', null, h('a', { class: 'menu-item', href: `#/team/${encodeURIComponent(p.id)}` },
-        icon('me', 22),
-        h('span', null, h('strong', null, p.name), h('span', { class: 'muted small' }, `${p.role_label} · ${fmtHHMM(p.shift_start)} – ${fmtHHMM(p.shift_end)}`)),
-        p.unread ? h('span', { class: 'pill pill-accent' }, `${p.unread} new repl${p.unread === 1 ? 'y' : 'ies'}`) : null))))
-      : empty('No active team members yet', 'Approve sign-ups in Settings.')));
+    if (!people.length) { mount(body, card(null, empty('No active team members yet', 'Approve sign-ups in Settings.'))); return; }
+    mount(body,
+      card(null, h('div', { class: 'team-wrap' }, teamTable(people))),
+      h('p', { class: 'small muted' },
+        `Flagged: more than ${data.hours_warning} h this week, or average energy ${data.energy_low} or lower. ` +
+        'Scores are "so far this week" once 3 working days are over; before that, last week\'s final score.'));
   };
 
   (async () => {
@@ -47,64 +53,34 @@ export function renderTeam(container, app, personId) {
   draw();
 }
 
-function bubble(n) {
-  const kind = { kudos: 'Kudos', nudge: 'Nudge', review_comment: 'Review', blocker_reply: 'Blocker reply', reply: '' }[n.kind] || '';
-  return h('li', { class: 'bubble ' + (n.from === 'manager' ? 'bubble-me' : 'bubble-them') },
-    h('p', { class: 'bubble-meta' }, `${n.from === 'manager' ? 'You' : 'Them'}${kind ? ' · ' + kind : ''} · ${fmtDate(n.created_at)}, ${fmtTime(n.created_at)}`),
-    h('p', { class: 'bubble-text' }, n.text));
+/** "+4", "−5", "same" or "" */
+function changeText(n) {
+  if (n === null || n === undefined) return '';
+  if (n === 0) return 'same';
+  return (n > 0 ? '+' : '−') + Math.abs(n);
 }
 
-function renderPerson(container, id) {
-  const back = h('a', { class: 'btn btn-ghost btn-small back-link', href: '#/team' }, icon('back', 16), 'Team');
-  const body = h('div', { class: 'stack' }, card(null, h('p', { class: 'muted' }, 'Loading…')));
-  mount(container, back, body);
-  let data = null;
+function pct(n) { return n === null || n === undefined ? '—' : `${n}%`; }
 
-  const draw = () => {
-    const p = data.person;
-    const box = h('textarea', { class: 'input', rows: '3', maxlength: '500', 'aria-label': `Note to ${p.name}` });
-    const kind = chips({ label: 'Send as', options: [{ key: 'note', label: 'Note' }, { key: 'kudos', label: 'Kudos' }], value: 'note' });
-    const err = h('p', { class: 'form-error', role: 'alert' });
-    const send = h('button', { type: 'button', class: 'btn btn-primary' }, 'Send');
-    send.addEventListener('click', async () => {
-      err.textContent = '';
-      const text = box.value.trim();
-      if (!text) { err.textContent = 'Please write your note first.'; return; }
-      send.disabled = true;
-      try {
-        const r = await api.enqueue('mgrSendNote', { user_id: p.id, text, kind: kind.get() }, `Note to ${p.name}`);
-        if (r.queued) toast('Saved on this device. It will be sent when you\'re back online.');
-        else { data.notes.push(r.note); toast(`Sent. ${p.name.split(' ')[0]} sees it at the top of Today.`); draw(); }
-      } catch (e) {
-        err.textContent = e.message;
-      } finally {
-        send.disabled = false;
-      }
-    });
-    mount(body,
-      pageHeader(p.name, p.role_label),
-      card('Profile',
-        h('dl', { class: 'facts' },
-          h('dt', null, 'Shift'), h('dd', null, `${fmtHHMM(p.shift_start)} – ${fmtHHMM(p.shift_end)}`),
-          h('dt', null, 'Break'), h('dd', null, `${fmtHHMM(p.break_start)} (${p.break_minutes} min)`),
-          h('dt', null, 'Working days'), h('dd', null, (p.working_days || []).join(', ')),
-          h('dt', null, 'Feedback'), h('dd', null, FEEDBACK[p.feedback_pref] || '—'),
-          p.note_to_manager ? [h('dt', null, 'Told you'), h('dd', null, p.note_to_manager)] : null)),
-      card('Notes thread',
-        h('p', { class: 'small muted' }, 'Private between you and this person. Notes appear at the top of their Today screen.'),
-        data.notes.length ? h('ul', { class: 'thread' }, data.notes.map(bubble)) : h('p', { class: 'muted' }, 'No notes yet.'),
-        kind.el, box, err, h('div', { class: 'row-actions' }, send)));
-  };
-
-  (async () => {
-    try {
-      await api.flush();
-      data = await api.read('mgrPerson', { user_id: id });
-      draw();
-      const unread = data.notes.filter((n) => n.from === 'member' && !n.read).map((n) => n.id);
-      if (unread.length) api.enqueue('readNotes', { ids: unread }, 'Mark replies as read').catch(() => {});
-    } catch (e) {
-      mount(body, card(null, empty('Couldn\'t open this person', e.message)));
-    }
-  })();
+function teamTable(people) {
+  const cell = (label, ...children) => h('td', { 'data-label': label }, ...children);
+  return h('table', { class: 'team-table' },
+    h('thead', null, h('tr', null, ['Name', 'Score', 'Change', 'Delivery', 'Quality', 'Hours this week', 'Energy', 'Today']
+      .map((t) => h('th', { scope: 'col' }, t)))),
+    h('tbody', null, people.map((p) => {
+      const st = GRID[p.today] || { label: p.today || '—', cls: '' };
+      return h('tr', null,
+        h('th', { scope: 'row', class: 'team-name' },
+          h('a', { href: `#/team/${encodeURIComponent(p.id)}` }, p.name),
+          h('span', { class: 'small muted' }, p.role_label),
+          p.unread ? h('span', { class: 'pill pill-accent' }, `${p.unread} new repl${p.unread === 1 ? 'y' : 'ies'}`) : null),
+        cell('Score', p.score === null ? h('span', { class: 'muted' }, 'Not enough data') : [h('strong', { class: 'team-score' }, String(p.score)),
+          p.which === 'last' ? h('span', { class: 'small muted' }, ' last week') : null]),
+        cell('Change', changeText(p.change) || h('span', { class: 'muted' }, '—')),
+        cell('Delivery', pct(p.delivery)),
+        cell('Quality', pct(p.quality)),
+        cell('Hours this week', fmtHours(p.hours_week), p.flag_hours ? h('span', { class: 'pill pill-warn' }, 'Over limit') : null),
+        cell('Energy', p.energy === null ? h('span', { class: 'muted' }, '—') : `${p.energy} / 5`, p.flag_energy ? h('span', { class: 'pill pill-warn' }, 'Low') : null),
+        cell('Today', h('span', { class: 'team-status ' + st.cls }, st.label)));
+    })));
 }
