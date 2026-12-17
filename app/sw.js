@@ -41,6 +41,8 @@ const SHELL = [
   'js/views/morning.js',
   'js/views/review.js',
   'js/views/assign.js',
+  'js/views/person.js',
+  'js/views/admin.js',
   'js/views/signin.js',
   'js/views/setup.js',
   'js/views/waiting.js',
