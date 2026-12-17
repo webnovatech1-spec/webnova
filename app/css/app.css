@@ -545,6 +545,66 @@ a.menu-item .pill { margin-left: auto; }
   .task-row .task-pills { width: 100%; justify-content: flex-start; }
 }
 
+/* ---- Milestone 6: Team table, person page, Settings sections ---------------------------------- */
+/* Team table: a table on wide screens; one card per person on phones (labels come from data-label). */
+.team-wrap { overflow-x: auto; }
+.team-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.team-table th, .team-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.team-table thead th { font-size: 13px; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.team-table tbody tr:last-child > * { border-bottom: none; }
+.team-name { display: flex; flex-direction: column; gap: 2px; font-weight: 600; min-width: 150px; }
+.team-name a { color: var(--ink); }
+.team-name .small { font-weight: 400; }
+.team-name .pill { margin-left: 0; align-self: flex-start; }
+.team-score { font-family: var(--font-head); font-size: 18px; }
+.team-table td .pill { margin-left: 6px; }
+.team-status { white-space: nowrap; }
+.team-status.grid-late { color: var(--alarm); font-weight: 600; }
+.team-status.grid-warn { color: var(--warn-ink); font-weight: 600; }
+@media (max-width: 760px) {
+  .team-table thead { display: none; }
+  .team-table, .team-table tbody, .team-table tr { display: block; width: 100%; }
+  .team-table tr { padding: 12px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+  .team-table tbody tr:last-child { border-bottom: none; }
+  .team-table th, .team-table td { border: none; padding: 0; }
+  .team-table .team-name { grid-column: 1 / -1; }
+  .team-table td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-2); }
+}
+
+/* Person page */
+.figs-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 560px) { .figs-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .figs-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.card-note { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: var(--radius-sm); margin-top: 8px; }
+.log-static { cursor: default; }
+.log-static:hover { background: transparent; }
+.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.summary-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.rate-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.rate-row:first-of-type { border-top: none; }
+.rate-label { font-weight: 600; margin: 0; }
+.rate-row .field { margin: 0; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Settings sections */
+.subnav { display: flex; flex-wrap: wrap; gap: 6px; }
+.subnav .chip { text-decoration: none; color: inherit; display: inline-flex; align-items: center; }
+.subnav .chip-on { color: var(--panel); }
+.subnav .chip-on::before { content: none; }
+.target-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.target-row label { font-weight: 600; }
+.input-num { width: 140px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.weight-total { font-weight: 700; margin-top: 6px; }
+.inline-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.inline-form .field { margin: 0; flex: 1 1 160px; }
+.inline-form > .btn { margin-bottom: 2px; }
+.holiday-list { margin-top: 10px; }
+.holiday-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.holiday-row:first-child { border-top: none; }
+.rules-grid { display: grid; grid-template-columns: 1fr; gap: 14px 20px; }
+@media (min-width: 900px) { .rules-grid { grid-template-columns: 1fr 1fr; } }
+.rule-row .input { max-width: 220px; }
+
 /* ---- Motion: off when the person asks for less motion ---------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
