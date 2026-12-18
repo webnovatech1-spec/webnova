@@ -605,6 +605,13 @@ a.menu-item .pill { margin-left: auto; }
 @media (min-width: 900px) { .rules-grid { grid-template-columns: 1fr 1fr; } }
 .rule-row .input { max-width: 220px; }
 
+/* ---- Milestone 7: "Your week", weekend review, draft tasks ------------------------------------- */
+.figs-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 560px) { .figs-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .figs-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.task-draft .row-actions { align-items: center; }
+.task-draft select.input { flex: 1 1 200px; max-width: 320px; }
+
 /* ---- Motion: off when the person asks for less motion ---------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
