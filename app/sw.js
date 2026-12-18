@@ -53,7 +53,10 @@ const SHELL = [
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
-  'icons/apple-touch-icon.png'
+  'icons/apple-touch-icon.png',
+  'icons/favicon-32.png',
+  'icons/logo-light.svg',
+  'icons/logo-dark.svg'
 ];
 
 self.addEventListener('install', (event) => {
