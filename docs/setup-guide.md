@@ -86,6 +86,13 @@ To use the test clock later, set TEST_MODE to `true` and FAKE_NOW to a time like
 
 > **Updating later:** never create a *new* deployment, because that would change the address. Always use **Deploy → Manage deployments → pencil (Edit) → Version: New version → Deploy**. The maintenance guide has the full steps.
 
+### A8. Turn on the scheduled jobs (reminders, digest, nightly tasks, backups)
+1. In Apps Script, open **Jobs.gs**. In the function menu at the top, choose **installTriggers** and click **Run**.
+2. Google asks for permission again, this time also for **Google Drive** (for the Sunday backup copy). Click **Review permissions**, choose the Sheet owner's account, then **Advanced → Go to Web Nova (unsafe) → Allow**. "Unsafe" only means Google hasn't reviewed your own script.
+3. The log shows "Scheduled jobs are on". To check later, run **showTriggers**: it lists the jobs and when the 15-minute job last ran.
+
+Running installTriggers again is safe: it replaces Web Nova's jobs and never adds a second copy.
+
 ---
 
 ## Part B. GitHub Pages (the front end)

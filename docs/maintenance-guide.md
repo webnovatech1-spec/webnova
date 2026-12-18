@@ -54,7 +54,7 @@ GitHub Pages updates within 1–2 minutes. Open apps then show **"A new version 
 
 ## 4. Restore the Sheet from a backup copy
 
-From milestone 7, a copy of the Sheet is saved to the Drive folder "Web Nova backups" every Sunday.
+Every Sunday (around 05:00) a copy of the Sheet is saved in the Google Drive folder **Web Nova backups**, named like "Web Nova backup 2027-01-10". The newest 8 are kept; older copies go to the Drive bin (recoverable there for 30 days). To make a copy now, run **backupNow** in Jobs.gs.
 
 1. Open the backup copy in Google Drive.
 2. In the backup, right-click the tab you need (for example **Tasks**) → **Copy to → Existing spreadsheet** → choose **Web Nova data**.
@@ -63,9 +63,16 @@ From milestone 7, a copy of the Sheet is saved to the Drive folder "Web Nova bac
 
 Restoring a single tab is safer than replacing the whole Sheet, because the Apps Script project and its web app address live inside the original Sheet.
 
-## 5. Test clock
+## 5. Scheduled jobs
+
+- **Check they're running:** Apps Script → **Jobs.gs** → run **showTriggers**. It lists the jobs and the time of the last 15-minute run. You can also open **Executions** (left menu, list icon) to see each run and any error.
+- **Turn them on again** (for example after copying the project): run **installTriggers**.
+- **Run once by hand:** **runJobsNow** (the 15-minute job), **sendDigestNow** (today's digest, straight away), **backupNow**.
+- **Old rows:** once TimeLog, DayPlan, EmailLog or RequestLog passes 50,000 rows, rows older than 12 months move to tabs named like "TimeLog archive 2026". The app no longer reads them, but nothing is deleted.
+
+## 6. Test clock
 
 1. Apps Script → gear **Project Settings** → **Script Properties**.
 2. Set **TEST_MODE** to `true` and **FAKE_NOW** to the time you want, for example `2026-12-26T01:30` (Karachi time).
 3. Every time-based rule now uses that time. It doesn't move on its own: change FAKE_NOW to move the clock.
-4. Set **TEST_MODE** back to `false` when you're done. Never leave it on with the real team.
+4. Set **TEST_MODE** back to `false` when you're done. Never leave it on with the real team: the scheduled jobs use the test clock too, and would send reminders at the wrong times.
