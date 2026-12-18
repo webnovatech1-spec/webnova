@@ -13,14 +13,15 @@
  */
 import * as api from './api.js';
 import { store } from './store.js';
-import { h, mount, icon, toast, confirmDialog } from './ui.js';
+import { h, mount, icon, toast, confirmDialog, brandLogo } from './ui.js';
 import { renderSignIn } from './views/signin.js';
 import { renderSetup } from './views/setup.js';
 import { renderWaiting } from './views/waiting.js';
 import { renderMember } from './views/member.js';
 import { renderManager } from './views/manager.js';
 
-const ACCENTS = { blue: '#2f5bd3', teal: '#0f7b6c', violet: '#7a4cc2', amber: '#a4500f', magenta: '#b0306a', green: '#3d6b1f' };
+// Personal accent colours (Me → Sharing and colour). Violet is the brand violet and the default.
+const ACCENTS = { blue: '#2f5bd3', teal: '#0f7b6c', violet: '#7c3aed', amber: '#a4500f', magenta: '#b0306a', green: '#3d6b1f' };
 
 /** Shared state and helpers handed to every screen. */
 const app = {
@@ -73,7 +74,7 @@ function applyPersonalStyle() {
   const theme = app.me?.theme || 'system';
   if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
   else document.documentElement.removeAttribute('data-theme');
-  const accent = ACCENTS[app.me?.accent] || ACCENTS.blue;
+  const accent = ACCENTS[app.me?.accent] || ACCENTS.violet;
   document.documentElement.style.setProperty('--accent', accent);
 }
 
@@ -95,7 +96,7 @@ function render() {
 
   const me = app.me;
   if (!me) {
-    return mount(root, h('div', { class: 'boot-splash' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), h('span', null, 'Loading your day…')));
+    return mount(root, h('div', { class: 'boot-splash' }, brandLogo(), h('span', null, 'Loading your day…')));
   }
 
   if (me.status === 'pending') {

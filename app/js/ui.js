@@ -239,6 +239,13 @@ export function card(title, ...children) {
   return h('section', { class: 'card' }, title ? h('h2', { class: 'card-title' }, title) : null, ...children);
 }
 
+/** The Web Nova logo; CSS shows the light- or dark-background version to match the theme. */
+export function brandLogo() {
+  return h('span', { class: 'brand-logo' },
+    h('img', { class: 'logo-light', src: 'icons/logo-light.svg', alt: 'Web Nova', width: '160', height: '24' }),
+    h('img', { class: 'logo-dark', src: 'icons/logo-dark.svg', alt: 'Web Nova', width: '160', height: '24' }));
+}
+
 /** Empty state: what to do next. */
 export function empty(title, text) {
   return h('div', { class: 'empty' }, h('p', { class: 'empty-title' }, title), text ? h('p', { class: 'muted' }, text) : null);
