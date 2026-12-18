@@ -18,6 +18,9 @@
  *  - Work mode also shows the optional blocks chosen in setup: pipeline
  *    numbers, client hunting, ideas and shout-outs.
  *  - After a missing check-out, Plan mode asks to confirm that day's tasks.
+ *  - At the end of the week: "Your week" and the weekend review (weekend.js).
+ *  - Plan mode lists draft tasks from last week's plan: choose a project
+ *    for each, or "Not needed".
  */
 import { h, mount, card, empty, icon, toast } from '../ui.js';
 import { pageHeader } from './shell.js';
@@ -27,6 +30,7 @@ import { store } from '../store.js';
 import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock } from '../day.js';
 import { addTaskSheet, blockSheet, leaveSheet, switchSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
 import { wrapMode, confirmCard } from './wrapup.js';
+import { weekendCards } from './weekend.js';
 
 const expanded = new Set(); // tasks showing the "hours today" presets
 // A redraw asked for by the screen itself (a mode change), even if the data is the same.
@@ -120,7 +124,7 @@ function notesCard(d) {
 
 function view(d, app) {
   const day = d.day || {};
-  const parts = [header(app, d), highlight(d), notesCard(d)];
+  const parts = [header(app, d), highlight(d), notesCard(d), ...weekendCards(d)];
   if (day.leave) parts.push(leaveCard(d));
   else if (day.checkout_at) parts.push(dayDone(d));
   else if (d.overtime && !day.checkin_at) parts.push(offDay(d));
@@ -264,6 +268,32 @@ function planItem(t, d, app) {
     estimate, hours, hoursRow, stuckWarning(t, d, app));
 }
 
+/** A line of last week's "My plan for next week": choose a project, or "Not needed". */
+function draftItem(t, d) {
+  const sel = h('select', { class: 'input', 'data-key': 'proj-' + t.id, 'aria-label': `Project for "${t.title}"` },
+    h('option', { value: '' }, 'Choose a project'),
+    (d.projects || []).map((p) => h('option', { value: p.id }, p.name)));
+  sel.addEventListener('change', () => {
+    if (!sel.value) return;
+    const p = (d.projects || []).find((x) => x.id === sel.value);
+    act('planChange', { op: 'project', task_id: t.id, project_id: sel.value }, `Project for "${t.title}"`, (dd) => {
+      const x = (dd.open_tasks || []).find((y) => y.id === t.id);
+      if (x) { x.project_id = sel.value; x.project_name = p ? p.name : ''; x.draft = false; }
+    });
+  });
+  return h('li', { class: 'task task-draft' },
+    h('div', { class: 'task-row' },
+      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
+        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project to plan it.'))),
+    h('div', { class: 'row-actions' }, sel,
+      h('button', {
+        type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'discard-' + t.id,
+        onclick: () => act('planChange', { op: 'discard', task_id: t.id }, `Remove "${t.title}"`, (dd) => {
+          dd.open_tasks = (dd.open_tasks || []).filter((x) => x.id !== t.id);
+        })
+      }, 'Not needed')));
+}
+
 function openItem(t) {
   return h('li', { class: 'task' },
     h('div', { class: 'task-row' },
@@ -295,7 +325,7 @@ function planMode(d, app, beforeStart) {
       h('div', { class: 'row-actions' },
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => addTaskSheet(app) }, icon('plus', 18), 'Add task'))),
     card('Open tasks',
-      (d.open_tasks || []).length ? h('ul', { class: 'task-list' }, d.open_tasks.map(openItem))
+      (d.open_tasks || []).length ? h('ul', { class: 'task-list' }, d.open_tasks.map((t) => (t.draft ? draftItem(t, d) : openItem(t))))
         : h('p', { class: 'muted' }, 'No other open tasks. Tasks assigned to you appear here.'))
   ];
 
@@ -401,7 +431,7 @@ function optionalBlocks(d) {
 
 function nowCard(d, app) {
   const cur = d.current;
-  const all = [...(d.plan || []), ...(d.open_tasks || [])];
+  const all = [...(d.plan || []), ...(d.open_tasks || [])].filter((t) => !t.draft);
   const resume = d.resume_task_id ? all.find((t) => t.id === d.resume_task_id) : null;
   const quick = ['break', 'meeting', 'learning'].filter((t) => !cur || cur.type !== t).map((t) => h('button', {
     type: 'button', class: 'btn btn-ghost', 'data-key': 'q-' + t, onclick: () => startBlock(t)

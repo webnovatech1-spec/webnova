@@ -124,7 +124,7 @@ export async function shoutoutSheet() {
 export function blockerSheet(task) {
   const d = needDay();
   if (!d) return;
-  const open = [...(d.plan || []), ...(d.open_tasks || [])].filter((t) => ['open', 'in_progress'].includes(t.status));
+  const open = [...(d.plan || []), ...(d.open_tasks || [])].filter((t) => ['open', 'in_progress'].includes(t.status) && !t.draft);
   if (!task && !open.length) { toast('There are no open tasks to flag.'); return; }
   const sel = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a task'),
     open.map((t) => h('option', { value: t.id, selected: task && task.id === t.id }, t.title)));
@@ -265,7 +265,7 @@ export function blockSheet(app, { block = null, workDate, overtime = false }) {
 
   // Tasks to choose from: today's plan, then other open tasks, plus the block's own task.
   const tasks = [];
-  [...(d.plan || []), ...(d.open_tasks || [])].forEach((t) => { if (!tasks.some((x) => x.id === t.id)) tasks.push(t); });
+  [...(d.plan || []), ...(d.open_tasks || [])].forEach((t) => { if (!t.draft && !tasks.some((x) => x.id === t.id)) tasks.push(t); });
   if (block && block.task_id && !tasks.some((t) => t.id === block.task_id)) tasks.push({ id: block.task_id, title: block.task_title || 'Task' });
 
   const taskSel = h('select', { class: 'input' },
@@ -381,7 +381,7 @@ export function switchSheet(app) {
   const d = needDay();
   if (!d) return;
   const curId = d.current && d.current.type === 'task' ? d.current.task_id : '';
-  const isOpen = (t) => !['done', 'cancelled'].includes(t.status) && t.id !== curId;
+  const isOpen = (t) => !['done', 'cancelled'].includes(t.status) && t.id !== curId && !t.draft; // drafts need a project first (Plan)
   const plan = [...(d.plan || [])].sort((a, b) => (b.is_top3 ? 1 : 0) - (a.is_top3 ? 1 : 0)).filter(isOpen);
   const others = (d.open_tasks || []).filter(isOpen);
   let sheet = null;
