@@ -1,7 +1,8 @@
 /*
  * app.css — Web Nova styles.
  *
- * Calm and exact: steel grey background, white panels, near-black ink, and
+ * Calm and exact, in the Web Nova brand: violet-tinted grey background,
+ * white panels, deep indigo ink, the logo in the sidebar and on sign-in, and
  * alarm red only for things that need attention. Each person's accent
  * colour (--accent) is set by main.js. Dark theme follows the device, or
  * the person's choice (html[data-theme]).
@@ -11,24 +12,30 @@
  */
 
 /* ---- Tokens ------------------------------------------------------------------ */
+/* Brand (brand/README.md): deep indigo #120B2E, electric violet #7C3AED,
+   cyan #22D3EE / deep cyan #0891B2 as a small spark only. Alarm red stays
+   reserved for things that need attention. */
 :root {
-  --bg: #d5dbe0;
+  --bg: #ecebf3;          /* violet-tinted grey */
   --panel: #ffffff;
-  --panel-2: #eef1f3;
-  --ink: #0b0d0f;
-  --ink-2: #3c444c;      /* secondary text: 9.6:1 on white */
-  --line: #c3cad1;
-  --alarm: #d81f14;      /* text and borders; 4.9:1 on white */
-  --alarm-fill: #d81f14; /* backgrounds with white text, same in both themes */
+  --panel-2: #f3f1f9;
+  --ink: #120b2e;         /* deep indigo: 18:1 on white */
+  --ink-2: #4b4766;       /* secondary text: 8.6:1 on white, 7.3:1 on the background */
+  --line: #d6d3e4;
+  --alarm: #d81f14;       /* text and borders; 4.9:1 on white */
+  --alarm-fill: #d81f14;  /* backgrounds with white text, same in both themes */
   --warn-bg: #fff3d6;
   --warn-ink: #6b4a00;
-  --accent: #2f5bd3;
+  --brand: #7c3aed;       /* electric violet: 5.7:1 on white */
+  --spark: #0891b2;       /* deep cyan */
+  --accent: #7c3aed;
   --on-accent: #ffffff;
-  --focus: #0b0d0f;
-  --shadow: 0 1px 2px rgba(11, 13, 15, .06), 0 4px 16px rgba(11, 13, 15, .06);
+  --focus: #7c3aed;
+  --shadow: 0 1px 2px rgba(18, 11, 46, .06), 0 4px 16px rgba(18, 11, 46, .07);
   --radius: 14px;
   --radius-sm: 10px;
-  --font-head: 'Inter Tight', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Unbounded', 'Inter', system-ui, sans-serif; /* page titles and the sign-in title */
+  --font-head: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --tabbar-h: 64px;
   color-scheme: light;
@@ -36,15 +43,17 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #16191c; --panel: #1f2327; --panel-2: #2a2f34; --ink: #eef1f3; --ink-2: #b8c0c7;
-    --line: #3a4047; --alarm: #ff6b5e; --warn-bg: #3b3115; --warn-ink: #ffd98a; --focus: #eef1f3;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .3); color-scheme: dark;
+    --bg: #0d0822; --panel: #181133; --panel-2: #241b47; --ink: #f2f0fa; --ink-2: #bdb7d8;
+    --line: #372d5f; --alarm: #ff6b5e; --warn-bg: #3b3115; --warn-ink: #ffd98a; --focus: #a78bfa;
+    --brand: #8b5cf6; --spark: #22d3ee;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .35); color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #16191c; --panel: #1f2327; --panel-2: #2a2f34; --ink: #eef1f3; --ink-2: #b8c0c7;
-  --line: #3a4047; --alarm: #ff6b5e; --warn-bg: #3b3115; --warn-ink: #ffd98a; --focus: #eef1f3;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .3); color-scheme: dark;
+  --bg: #0d0822; --panel: #181133; --panel-2: #241b47; --ink: #f2f0fa; --ink-2: #bdb7d8;
+  --line: #372d5f; --alarm: #ff6b5e; --warn-bg: #3b3115; --warn-ink: #ffd98a; --focus: #a78bfa;
+  --brand: #8b5cf6; --spark: #22d3ee;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35); color-scheme: dark;
 }
 
 /* ---- Base ------------------------------------------------------------------------ */
@@ -70,18 +79,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 /* ---- Brand ------------------------------------------------------------------------ */
-.brand-mark {
-  display: inline-block; width: 28px; height: 28px; border-radius: 8px; background: var(--ink);
-  position: relative; flex: none;
+/* The logo: one version for light backgrounds, one for dark; CSS shows the right one. */
+.brand-logo { display: inline-flex; align-items: center; flex: none; }
+.brand-logo img { display: block; height: 24px; width: auto; }
+.brand-logo .logo-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .brand-logo .logo-light { display: none; }
+  :root:not([data-theme='light']) .brand-logo .logo-dark { display: block; }
 }
-.brand-mark::after {
-  content: ''; position: absolute; inset: 6px; background: var(--panel);
-  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
-}
+:root[data-theme='dark'] .brand-logo .logo-light { display: none; }
+:root[data-theme='dark'] .brand-logo .logo-dark { display: block; }
 .boot-splash {
-  min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: 10px;
-  font-family: var(--font-head); font-weight: 600; font-size: 18px;
+  min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  font-weight: 500; color: var(--ink-2);
 }
+.boot-splash .brand-logo img { height: 34px; }
+.page-title, .auth-title, .setup-title { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
 
 /* ---- Buttons ------------------------------------------------------------------------ */
 .btn {
@@ -96,7 +109,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn-danger { background: var(--alarm-fill); color: #fff; }
 .btn-danger-ghost { background: transparent; border-color: var(--alarm); color: var(--alarm); }
 .btn-link { background: none; border: none; text-decoration: underline; font-weight: 500; padding: 10px 4px; }
-.btn-light { background: #fff; color: #0b0d0f; }
+.btn-light { background: #fff; color: #120b2e; }
 .btn-small { min-height: 44px; padding: 6px 12px; font-size: 14px; }
 .btn-block { width: 100%; }
 .btn[aria-busy='true'] { cursor: progress; }
@@ -175,8 +188,8 @@ textarea.input { resize: vertical; }
 /* ---- Sign-in and setup -------------------------------------------------------------------- */
 .auth, .setup { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; gap: 16px; }
 .auth-card, .setup-card { width: 100%; max-width: 480px; background: var(--panel); border-radius: var(--radius); padding: 28px 24px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 14px; }
-.auth-brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-head); font-weight: 600; }
-.auth-title, .setup-title { font-size: 26px; font-weight: 700; }
+.auth-brand { display: flex; align-items: center; }
+.auth-title, .setup-title { font-size: 22px; }
 .auth-foot { max-width: 480px; text-align: center; font-size: 14px; }
 .setup-progress { display: flex; gap: 6px; }
 .setup-dot { flex: 1; height: 4px; border-radius: 4px; background: var(--line); }
@@ -203,20 +216,20 @@ textarea.input { resize: vertical; }
 .main { padding: 16px 16px calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom)); outline: none; }
 .content { max-width: 1000px; margin: 0 auto; }
 .page-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 8px 0 4px; }
-.page-title { font-size: 26px; font-weight: 700; }
+.page-title { font-size: 22px; }
 .page-subtitle { color: var(--ink-2); margin-top: 4px; }
 
 /* ---- Desktop: left sidebar ---------------------------------------------------------------- */
 @media (min-width: 900px) {
   .nav { top: 0; right: auto; width: 232px; border-top: none; border-right: 1px solid var(--line); padding: 20px 12px; }
-  .nav-brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-head); font-weight: 700; font-size: 18px; padding: 4px 12px 20px; }
+  .nav-brand { display: flex; align-items: center; padding: 6px 12px 22px; }
   .nav-list { flex-direction: column; gap: 4px; }
   .nav-link { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: var(--radius-sm); font-size: 15px; }
   .nav-link.active { background: var(--panel-2); }
   .nav-link.active::before { top: 10px; bottom: 10px; left: 0; right: auto; width: 3px; height: auto; border-radius: 3px; }
   .nav-link .badge { position: static; margin-left: auto; }
   .main { margin-left: 232px; padding: 32px 40px 48px; }
-  .page-title { font-size: 30px; }
+  .page-title { font-size: 26px; }
   .person-row { grid-template-columns: 1fr auto; }
 }
 
@@ -224,7 +237,7 @@ textarea.input { resize: vertical; }
 #banners { position: sticky; top: 0; z-index: 40; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-size: 15px; font-weight: 500; }
 .banner-offline { background: var(--warn-bg); color: var(--warn-ink); }
-.banner-update { background: #0b0d0f; color: #fff; justify-content: space-between; }
+.banner-update { background: #120b2e; color: #fff; justify-content: space-between; }
 .toast {
   position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
   max-width: min(520px, calc(100% - 32px)); background: var(--ink); color: var(--panel); padding: 12px 16px;
@@ -235,7 +248,7 @@ textarea.input { resize: vertical; }
 .toast-error { background: var(--alarm-fill); color: #fff; }
 @media (min-width: 900px) { .toast { bottom: 24px; } }
 
-.backdrop { position: fixed; inset: 0; background: rgba(11, 13, 15, .45); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.backdrop { position: fixed; inset: 0; background: rgba(18, 11, 46, .45); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
 .sheet {
   width: 100%; max-width: 520px; background: var(--panel); border-radius: var(--radius) var(--radius) 0 0;
   padding: 24px 20px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px;
@@ -270,7 +283,7 @@ textarea.input { resize: vertical; }
 .fab {
   position: fixed; right: 16px; bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); z-index: 30;
   width: 60px; height: 60px; border-radius: 50%; border: none; cursor: pointer;
-  background: var(--ink); color: var(--panel); box-shadow: 0 4px 16px rgba(11, 13, 15, .25);
+  background: var(--ink); color: var(--panel); box-shadow: 0 4px 16px rgba(18, 11, 46, .25);
   display: flex; align-items: center; justify-content: center;
 }
 @media (min-width: 900px) { .fab { right: 32px; bottom: 32px; } }
