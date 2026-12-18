@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Web Nova">
-  <!-- Web Nova icon: a four-point "nova" star on near-black. -->
-  <rect width="512" height="512" rx="112" fill="#0b0d0f"/>
-  <path d="M256 96 C270 200 312 242 416 256 C312 270 270 312 256 416 C242 312 200 270 96 256 C200 242 242 200 256 96 Z" fill="#ffffff"/>
-  <circle cx="372" cy="140" r="22" fill="#d5dbe0"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="webnova"><title>webnova</title><rect width="64" height="64" rx="14.1" fill="#120B2E"/><g transform="translate(32.00,32.00) scale(0.07907,-0.07907)"><path fill="#8B5CF6" d="M92.55 284.84A299.5 299.5 0 1 1 284.84 92.55L140.28 45.58A147.5 147.5 0 1 0 45.58 140.28Z"/><path fill="#22D3EE" d="M256.70 275.96Q175.72 157.96 218.61 103.95Q157.96 136.80 114.41 106.38Q136.80 154.56 93.92 208.57Q154.56 175.72 256.70 275.96Z"/></g></svg>
