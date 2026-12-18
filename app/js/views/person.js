@@ -2,7 +2,8 @@
  * person.js — The manager's person page (Team → a name).
  *
  *  - Header: role, shift and today's status, with Assign a task and Send kudos.
- *  - Key figures: score, delivery, quality, hours this week, energy.
+ *  - Key figures: score, delivery, quality, hours this week, energy, and
+ *    leave (days this month and this year, days booked ahead included).
  *  - The private notes thread with a send box (opening the page marks
  *    their replies as read).
  *  - Day log: today, or their most recent work day if today's shift hasn't
@@ -74,7 +75,7 @@ export function renderPerson(container, app, id) {
     const shiftText = `${fmtHHMM(p.hours.shift_start)} – ${fmtHHMM(p.hours.shift_end)}`;
     mount(body,
       pageHeader(p.name, `${p.role_label} · ${shiftText} · ${st.label}`, kudosBtn, assignBtn),
-      figures(data.figures),
+      figures(data.figures, data.leave),
       notesCard(p),
       dayCard(data.day),
       tasksCard(),
@@ -86,16 +87,17 @@ export function renderPerson(container, app, id) {
   }
 
   // ---- Key figures ----
-  function figures(f) {
+  function figures(f, l) {
     const tile = (label, value, sub, flagged) => h('div', { class: 'fig' + (flagged ? ' fig-alert' : '') },
       h('p', { class: 'fig-label' }, label), h('p', { class: 'fig-value' }, value), sub ? h('p', { class: 'fig-sub' }, sub) : null);
     const ch = f.change === null || f.change === undefined ? '' : f.change === 0 ? 'same as the week before' : `${f.change > 0 ? '+' : '−'}${Math.abs(f.change)} on the week before`;
-    return h('div', { class: 'figs figs-5' },
+    return h('div', { class: 'figs' },
       tile('Score', f.score === null ? '—' : String(f.score), f.score === null ? 'Not enough data yet' : [f.which === 'last' ? 'Last week' : 'So far this week', ch ? `, ${ch}` : ''].join('')),
       tile('Delivery', f.delivery === null ? '—' : `${f.delivery}%`),
       tile('Quality', f.quality === null ? '—' : `${f.quality}%`, f.quality === null ? 'No reviewed tasks' : 'Approved first time'),
       tile('Hours this week', fmtHours(f.hours_week), f.flag_hours ? 'Over the weekly limit' : null, f.flag_hours),
-      tile('Energy', f.energy === null ? '—' : `${f.energy} / 5`, f.flag_energy ? 'Low this week' : 'Average this week', f.flag_energy));
+      tile('Energy', f.energy === null ? '—' : `${f.energy} / 5`, f.flag_energy ? 'Low this week' : 'Average this week', f.flag_energy),
+      l ? tile('Leave', `${l.month} day${l.month === 1 ? '' : 's'}`, `This month · ${l.year} this year${l.booked ? ` · ${l.booked} booked ahead` : ''}`) : null);
   }
 
   // ---- Notes thread ----

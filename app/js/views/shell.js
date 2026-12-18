@@ -2,7 +2,7 @@
  * shell.js — The frame around the signed-in screens: a left sidebar on
  * desktop and a bottom tab bar on phones (same links, styled by CSS).
  */
-import { h, mount, icon } from '../ui.js';
+import { h, mount, icon, brandLogo } from '../ui.js';
 
 /**
  * renderShell(root, { tabs: [{ route, label, icon, badge }], active, content, fab })
@@ -10,7 +10,7 @@ import { h, mount, icon } from '../ui.js';
  */
 export function renderShell(root, { tabs, active, content, fab }) {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Main' },
-    h('div', { class: 'nav-brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), h('span', null, 'Web Nova')),
+    h('div', { class: 'nav-brand' }, brandLogo()),
     h('ul', { class: 'nav-list' }, tabs.map((t) =>
       h('li', null,
         h('a', { href: `#/${t.route}`, class: 'nav-link' + (t.route === active ? ' active' : ''), 'aria-current': t.route === active ? 'page' : null },

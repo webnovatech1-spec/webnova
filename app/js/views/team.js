@@ -5,7 +5,8 @@
  *    hours this week, average energy and today's status. Hours over the
  *    hours warning (default 45 a week) and average energy at or below the
  *    burnout level (default 2) are flagged with a label, not colour alone.
- *    Unread replies show next to the name.
+ *    Unread replies show next to the name. Leave: days this month and this
+ *    year (days booked ahead included).
  *  - The score is this week's "so far" score once 3 working days are over;
  *    before that, last week's final score, marked "last week".
  *  - A table on wide screens; one card per person on phones.
@@ -60,12 +61,18 @@ function changeText(n) {
   return (n > 0 ? '+' : '−') + Math.abs(n);
 }
 
+/** "1 this month · 4 this year" (days of leave, booked days ahead included). */
+export function leaveText(l) {
+  if (!l) return h('span', { class: 'muted' }, '—');
+  return h('span', null, `${l.month} this month`, h('br'), h('span', { class: 'small muted' }, `${l.year} this year`));
+}
+
 function pct(n) { return n === null || n === undefined ? '—' : `${n}%`; }
 
 function teamTable(people) {
   const cell = (label, ...children) => h('td', { 'data-label': label }, ...children);
   return h('table', { class: 'team-table' },
-    h('thead', null, h('tr', null, ['Name', 'Score', 'Change', 'Delivery', 'Quality', 'Hours this week', 'Energy', 'Today']
+    h('thead', null, h('tr', null, ['Name', 'Score', 'Change', 'Delivery', 'Quality', 'Hours this week', 'Energy', 'Leave', 'Today']
       .map((t) => h('th', { scope: 'col' }, t)))),
     h('tbody', null, people.map((p) => {
       const st = GRID[p.today] || { label: p.today || '—', cls: '' };
@@ -81,6 +88,7 @@ function teamTable(people) {
         cell('Quality', pct(p.quality)),
         cell('Hours this week', fmtHours(p.hours_week), p.flag_hours ? h('span', { class: 'pill pill-warn' }, 'Over limit') : null),
         cell('Energy', p.energy === null ? h('span', { class: 'muted' }, '—') : `${p.energy} / 5`, p.flag_energy ? h('span', { class: 'pill pill-warn' }, 'Low') : null),
+        cell('Leave', leaveText(p.leave)),
         cell('Today', h('span', { class: 'team-status ' + st.cls }, st.label)));
     })));
 }

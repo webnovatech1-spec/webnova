@@ -2,7 +2,8 @@
  * me.js — The member's Me tab.
  *
  * Profile, working hours (read-only: only the manager changes them; a
- * change shows the date the new hours start), what
+ * change shows the date the new hours start), my leave (days this month
+ * and this year, their own only), what
  * the Today screen shows (blocks on and off), goals, reminders, sharing
  * and accent colour, light or dark theme, the notes thread, and sign out
  * (which warns first if offline changes are still waiting).
@@ -11,7 +12,8 @@
  * through saveSetupStep (offline-safe queue). The theme applies at once.
  */
 import * as api from '../api.js';
-import { h, card, icon, chips, openSheet, toast } from '../ui.js';
+import { h, mount, card, icon, chips, openSheet, toast } from '../ui.js';
+import { store } from '../store.js';
 import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtDay } from '../fmt.js';
 import { notesSheet } from './sheets.js';
@@ -59,6 +61,7 @@ export function renderMe(app) {
       u.hours_change ? h('p', { class: 'notice-warn small card-note' }, icon('clock', 16), h('span', null,
         `These hours start on ${fmtDay(u.hours_change.from)}. Until then: ${fmtHHMM(u.hours_change.now.shift_start)} – ${fmtHHMM(u.hours_change.now.shift_end)}, ${list(u.hours_change.now.working_days)}.`)) : null,
       h('p', { class: 'small muted' }, 'Ask your manager if your hours change.')),
+    leaveCard(),
     card(null, head('My Today screen', 4),
       h('ul', { class: 'plain-list' }, blocks.map((b) => {
         const on = (u.today_blocks || {})[b.key] ?? b.defaultFor.includes(u.group);
@@ -88,6 +91,21 @@ export function renderMe(app) {
       h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => notesSheet() }, icon('note', 18), 'Notes with your manager'))),
     card('Account',
       h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => app.signOut() }, icon('signout', 18), 'Sign out'))));
+}
+
+/** My leave: days this month and this year. Shows the last-known numbers at once, then refreshes. */
+function leaveCard() {
+  const KEY = 'cache:myLeave';
+  const box = h('div');
+  const draw = (l) => mount(box, l
+    ? h('dl', { class: 'facts' },
+      h('dt', null, 'This month'), h('dd', null, `${l.month} day${l.month === 1 ? '' : 's'}`),
+      h('dt', null, 'This year'), h('dd', null, `${l.year} day${l.year === 1 ? '' : 's'}`),
+      l.booked ? [h('dt', null, 'Booked ahead'), h('dd', null, `${l.booked} day${l.booked === 1 ? '' : 's'}`)] : null)
+    : h('p', { class: 'muted' }, 'Loading…'));
+  draw(store.get(KEY));
+  api.read('myLeave').then((l) => { store.set(KEY, l); draw(l); }).catch(() => { if (!store.get(KEY)) mount(box, h('p', { class: 'muted' }, 'Leave totals show when you\'re online.')); });
+  return card('My leave', box, h('p', { class: 'small muted' }, 'Full days marked as leave, including days booked ahead. Leave never counts against you.'));
 }
 
 /** Edit one group of answers in a sheet, using the setup step's own form and checks. */

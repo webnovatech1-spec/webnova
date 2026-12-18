@@ -7,7 +7,7 @@
  */
 import * as api from '../api.js';
 import { store } from '../store.js';
-import { h, mount, field, busy } from '../ui.js';
+import { h, mount, field, busy, brandLogo } from '../ui.js';
 
 function deviceLabel() {
   const ua = navigator.userAgent;
@@ -89,7 +89,7 @@ export function renderSignIn(root, app, startWithCode = false) {
   function show(form, title, subtitle) {
     mount(root, h('div', { class: 'auth' },
       h('div', { class: 'auth-card' },
-        h('div', { class: 'auth-brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), h('span', null, 'Web Nova')),
+        h('div', { class: 'auth-brand' }, brandLogo()),
         h('h1', { class: 'auth-title' }, title),
         subtitle ? h('p', { class: 'muted' }, subtitle) : null,
         form),
