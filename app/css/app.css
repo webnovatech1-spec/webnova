@@ -625,6 +625,11 @@ a.menu-item .pill { margin-left: auto; }
 .task-draft .row-actions { align-items: center; }
 .task-draft select.input { flex: 1 1 200px; max-width: 320px; }
 
+/* Optional AI suggestions (milestone 8): always labelled, set apart with a dashed edge. */
+.ai-box { border: 1px dashed var(--line); border-radius: 12px; padding: 12px 14px; background: var(--panel-2); display: grid; gap: 8px; }
+.ai-label { font-size: 13px; color: var(--ink-2); margin: 0; }
+.ai-hint { white-space: nowrap; }
+
 /* ---- Motion: off when the person asks for less motion ---------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
