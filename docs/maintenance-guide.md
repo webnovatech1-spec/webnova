@@ -76,3 +76,10 @@ Restoring a single tab is safer than replacing the whole Sheet, because the Apps
 2. Set **TEST_MODE** to `true` and **FAKE_NOW** to the time you want, for example `2026-12-26T01:30` (Karachi time).
 3. Every time-based rule now uses that time. It doesn't move on its own: change FAKE_NOW to move the clock.
 4. Set **TEST_MODE** back to `false` when you're done. Never leave it on with the real team: the scheduled jobs use the test clock too, and would send reminders at the wrong times.
+
+## 7. Optional AI
+- Settings → AI shows calls today and the last problem. **AiLog** (Sheet tab) lists each call: feature, a person code (P01…), service, model, size and status (ok, failed, capped, blocked). It never holds the text sent or received.
+- **AiCache** holds the results. Rows older than 8 weeks are removed each night (AiLog after a year).
+- "blocked" means the last check found a private name still in the text, so nothing was sent. Add the word to **Words to hide** if it was a client or product name.
+- If Google retires the model, type a new model name in Settings → AI (for example a newer "flash-lite" model from aistudio.google.com).
+- **runAiTests** (AiTests.gs) checks the anonymising with a pretend AI. It sends nothing.

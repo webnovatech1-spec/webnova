@@ -1,9 +1,9 @@
-# Web Nova: a one-page guide for the team
+Web Nova: a one-page guide for the team
 
 Web Nova is where you plan your day, track your time with one tap, and see your progress. It takes about 1 minute at the start of your shift and 90 seconds at the end. Your manager never sees your screen, location or activity, only what you enter.
 
-## Getting in
-- Open **https://webnovatech1-spec.github.io/webnova/app/** and enter your work email. You get a 6-digit code by email.
+Getting in
+- Open **https://teamapp.webnova.tech** and enter your work email. You get a 6-digit code by email.
 - **No code?** Wait 2 minutes, then check your **spam** folder. Still nothing? Ask your manager for a one-time code.
 - **Install it:** Android (Chrome): ⋮ menu → **Add to home screen**. iPhone (Safari): Share → **Add to Home Screen**.
 - **iPhone:** after installing, open Web Nova from the home screen and **sign in again**. The installed app doesn't share the sign-in with Safari.
@@ -36,3 +36,5 @@ After your last check-out of the week you'll see **Your week**, then the **weeke
 - **Your score** (Progress tab) shows exactly where every point comes from. More hours never raise it.
 - **Reminders** come by email at the times you chose under **Me**. Change them there any time.
 - **Your hours** (shift, break, working days) can only be changed by your manager: just ask.
+- **AI:** Some drafts and tips are created with Google's Gemini AI using anonymised data. AI never decides your score. Anything written by AI is labelled **AI suggestion**; edit it or tap **Dismiss**. You can turn the weekly tip off under **Me**.
+

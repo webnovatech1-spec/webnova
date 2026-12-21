@@ -122,9 +122,15 @@ Running installTriggers again is safe: it replaces Web Nova's jobs and never add
 2. Under "Build and deployment", Source: **Deploy from a branch**.
 3. Branch: **main**, folder **/ (root)**. Click **Save**.
 4. Wait 1–2 minutes, then refresh. GitHub shows "Your site is live at https://webnovatech1-spec.github.io/webnova/".
-5. The app's address is **https://webnovatech1-spec.github.io/webnova/app/**
+5. The app's address is **https://webnovatech1-spec.github.io/webnova/app/** (until you add the company subdomain in B5).
 
 ---
+
+### B5. Use the company subdomain (teamapp.webnova.tech)
+1. At the company that manages webnova.tech's DNS, add a **CNAME** record: name `teamapp`, value `webnovatech1-spec.github.io`.
+2. On GitHub: repository **Settings → Pages → Custom domain**: `teamapp.webnova.tech` → **Save**. When it allows, tick **Enforce HTTPS**. Leave the `CNAME` file GitHub adds.
+3. In Apps Script, open **Launch.gs** and run **useAppDomain**, so links in emails open the new address.
+4. The app is now at **https://teamapp.webnova.tech** (the old address forwards there). Anyone who installed the old one removes it and installs from the new address.
 
 ## Part C. First sign-in (you, the manager)
 
@@ -155,3 +161,20 @@ Before launch, you can fill the Sheet with demo people to try everything:
 1. In Apps Script, open **Demo.gs**, choose **seedDemoData** in the function menu, and click **Run**.
 2. To sign in as a demo member: Settings → People → **One-time code** next to their name. On the sign-in screen, choose **I already have a code** and use their email (for example `ayesha.khan@demo.invalid`).
 3. Before inviting the real team, run **clearDemoData** the same way.
+
+## Part F. Optional: AI suggestions (about a week after launch)
+
+Everything works without AI. It stays off until you do this.
+1. Go to **aistudio.google.com**, sign in with the Web Nova Gmail account, and click **Get API key** → **Create API key**. Copy it. (The free tier costs nothing. On the free tier Google may use what is sent to improve its products; Web Nova always replaces names, projects, clients, emails, links, phone numbers and money amounts first.)
+2. In the app: **Settings → AI**. Paste the key and tap **Save key**. It goes only to the server (Script Properties); it is never shown again and never stored in the Sheet.
+3. Set **AI** to **On** and tap **Save AI settings**. Suggestions start with the next 15-minute run.
+4. To see exactly what would be sent, without sending: in Apps Script open **Ai.gs**, run `aiDryRun` from a test function such as `function tryAi() { aiDryRun('patterns'); }`.
+5. To stop: set **AI** to **Off**, or tap **Remove key**.
+
+## Part G. Launch day: a clean start (1 January 2027)
+
+Until launch the whole team uses the app to test it. On 1 January, before anyone's shift starts:
+1. In Apps Script open **Launch.gs**, choose **startFreshPreview** and click **Run**. The log lists what would be removed and kept. Nothing changes yet.
+2. Choose **startFreshForLaunch** and click **Run**. It first makes a backup copy of the Sheet (Drive → **Web Nova backups**); if that fails, it stops and removes nothing. Then it removes everything recorded during testing: tasks, time, check-ins, BD numbers, reviews, blockers, notes, ideas, shout-outs, weekend reviews, ratings, scores, alerts, logs and AI results.
+3. Kept: everyone's account and setup answers (nobody has to sign in again), projects and clients, targets, holidays, settings, and leave booked for 1 January or later.
+4. Tell the team: real records start today. Add today's tasks as usual.
