@@ -11,6 +11,9 @@
  *  - It stays open until the start of the next working day's shift. It is
  *    sent once. What is typed is kept on this device until it's sent, so
  *    closing the app or going offline loses nothing.
+ *  - Optional AI (only when the manager has it on): a first draft of the
+ *    summary and plan ("Use this draft" fills the boxes to edit), and one
+ *    weekly tip. Both are labelled "AI suggestion" and can be dismissed.
  */
 import { h, card, chips, field, toast, icon } from '../ui.js';
 import { fmtDay, fmtTime, fmtHours, addDaysKey } from '../fmt.js';
@@ -37,10 +40,49 @@ function yourWeek(w) {
       fig('Hours', fmtHours(s.hours || 0)),
       fig('Shout-outs', String(s.shoutouts || 0), 'received'),
       fig('Score', s.score === null || s.score === undefined ? '—' : String(s.score), s.score === null ? 'Not enough data' : change || 'This week')),
+    tipBox(w),
     s.best_day ? h('p', null, icon('star', 16, true), ` Best day: ${fmtDay(s.best_day.date)}, ${s.best_day.tasks} task${s.best_day.tasks === 1 ? '' : 's'} done.`) : null,
     (s.titles || []).length ? [h('p', { class: 'sub-title' }, 'Done this week'), h('ul', { class: 'plain-list' }, s.titles.map((t) => h('li', null, icon('check', 16), ' ', t)))] : null,
     (s.learned || []).length ? [h('p', { class: 'sub-title' }, 'Things you learned'),
       h('ul', { class: 'plain-list' }, s.learned.map((l) => h('li', null, h('span', { class: 'muted small' }, fmtDay(l.work_date) + ': '), l.text)))] : null);
+}
+
+/** Hide an AI suggestion (it stays hidden on every device). */
+function dismiss(w, feature, part) {
+  act('aiDismiss', { feature, period_key: w.week_start }, 'Hide AI suggestion', (dd) => {
+    if (dd.weekend && dd.weekend.ai) dd.weekend.ai[part] = null;
+  });
+}
+
+/** The weekly tip (optional AI), inside "Your week". */
+function tipBox(w) {
+  const tip = w.ai && w.ai.tip;
+  if (!tip) return null;
+  return h('div', { class: 'ai-box' },
+    h('p', { class: 'ai-label' }, h('span', { class: 'pill pill-muted' }, 'AI suggestion'), ' A tip from your own patterns'),
+    h('p', null, tip),
+    h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => dismiss(w, 'weekly_tip', 'tip') }, 'Dismiss')));
+}
+
+/** The AI first draft (optional): "Use this draft" fills the two boxes, to edit before sending. */
+function draftBox(w, summary, plan, saved, keep) {
+  const dr = w.ai && w.ai.draft;
+  if (!dr) return null;
+  const planText = (dr.plan || []).join('\n');
+  const use = () => {
+    summary.value = dr.summary || '';
+    plan.value = planText;
+    saved.summary = summary.value; saved.plan = plan.value; keep();
+    toast('Draft added. Edit it so it sounds like you, then send.');
+    summary.focus();
+  };
+  return h('div', { class: 'ai-box' },
+    h('p', { class: 'ai-label' }, h('span', { class: 'pill pill-muted' }, 'AI suggestion'), ' Draft by AI, edit before sending'),
+    h('p', { class: 'pre-wrap' }, dr.summary || ''),
+    planText ? h('ul', { class: 'plain-list' }, dr.plan.map((x) => h('li', null, x))) : null,
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', 'data-key': 'wr-ai-use', onclick: use }, 'Use this draft'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => dismiss(w, 'weekend_draft', 'draft') }, 'Dismiss')));
 }
 
 function reviewForm(w) {
@@ -85,6 +127,7 @@ function reviewForm(w) {
     h('p', { class: 'small muted' }, `About 3 minutes. Open until ${fmtDay(w.closes.slice(0, 10))}, ${fmtTime(w.closes)}. Your manager sees it next to their own rating. It never changes your score.`),
     h('p', { class: 'sub-title' }, 'Rate your week from 1 to 5'),
     rows,
+    draftBox(w, summary, plan, saved, keep),
     field('Summary of my week', summary),
     field('My plan for next week', plan, 'Each line becomes a draft task in your Plan at the start of your next work day.'),
     err,

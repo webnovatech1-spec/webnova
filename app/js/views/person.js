@@ -13,6 +13,9 @@
  *    never change past days.
  *  - Their last weekend review.
  *  - 1:1 summary for this week, the last 4 weeks or this month, with Copy.
+ *    With AI on the paid tier: "AI summary" asks for a written version, made
+ *    in the background ("Preparing, check back in a minute"), labelled
+ *    "AI suggestion" and dismissable.
  *  - Your weekly rating on the five weekend-review dimensions, next to
  *    theirs, with a private note for your 1:1. They see your ratings, never
  *    the note.
@@ -81,7 +84,7 @@ export function renderPerson(container, app, id) {
       tasksCard(),
       hoursCard(p),
       weekendCard(data.weekend_review),
-      card('1:1 summary', chips({ label: 'Period', options: PERIODS, value: summary.period, onChange: (v) => { summary.period = v; loadSummary(); } }).el, summaryBox),
+      card('1:1 summary', chips({ label: 'Period', options: PERIODS, value: summary.period, onChange: (v) => { summary.period = v; ai = null; loadSummary(); } }).el, summaryBox),
       ratingCard(p));
     drawSummary();
   }
@@ -283,10 +286,47 @@ export function renderPerson(container, app, id) {
       try { await navigator.clipboard.writeText(r.text); toast('Copied.'); }
       catch (e) { toast('Couldn\'t copy here. Select the text and copy it instead.', 'error'); }
     });
+    const aiBtn = r.ai ? h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: askAi }, 'AI summary') : null;
     mount(summaryBox,
       h('p', { class: 'small muted' }, `${fmtDay(r.from)} to ${fmtDay(r.to)}${summary.loading ? ' · updating…' : ''}`),
       h('ul', { class: 'summary-list' }, r.lines.map((l) => h('li', null, l))),
-      h('div', { class: 'row-actions' }, copy));
+      h('div', { class: 'row-actions' }, copy, aiBtn),
+      aiBox);
+    drawAi();
+  }
+
+  // ---- AI 1:1 summary (optional, paid tier). Made in the background: "Preparing" until ready. ----
+  const aiBox = h('div', { class: 'stack-s' });
+  let ai = null;
+  async function askAi() {
+    ai = { status: 'loading' };
+    drawAi();
+    try { ai = await api.read('mgrAiOneOnOne', { user_id: id, period: summary.period }); }
+    catch (e) { ai = { status: 'error', message: e.message }; }
+    drawAi();
+  }
+  function drawAi() {
+    if (!ai) { mount(aiBox); return; }
+    const label = h('p', { class: 'ai-label' }, h('span', { class: 'pill pill-muted' }, 'AI suggestion'), ' From anonymised data. Check before using it.');
+    if (ai.status === 'loading') { mount(aiBox, h('p', { class: 'muted' }, 'Asking…')); return; }
+    if (ai.status === 'error') { mount(aiBox, h('p', { class: 'form-error' }, ai.message)); return; }
+    if (ai.status === 'pending') {
+      mount(aiBox, h('div', { class: 'ai-box' }, h('p', null, 'Preparing, check back in a minute.'),
+        h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: askAi }, 'Check again'))));
+      return;
+    }
+    if (ai.status === 'failed') { mount(aiBox, h('p', { class: 'muted' }, 'The AI summary couldn\'t be made this time. The summary above has the facts.')); return; }
+    if (ai.status === 'dismissed') { mount(aiBox, h('p', { class: 'muted' }, 'You dismissed the AI summary for this period.')); return; }
+    const x = ai.result || {};
+    const list = (title, arr) => (arr && arr.length ? [h('p', { class: 'sub-title' }, title), h('ul', { class: 'summary-list' }, arr.map((l) => h('li', null, l)))] : null);
+    const hide = h('button', { type: 'button', class: 'btn btn-ghost btn-small' }, 'Dismiss');
+    hide.addEventListener('click', async () => {
+      try { await api.send('aiDismiss', { feature: 'one_on_one', user_id: id, period_key: ai.key }); ai = null; drawAi(); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+    mount(aiBox, h('div', { class: 'ai-box' }, label, h('p', null, x.summary || ''),
+      list('Highlights', x.highlights), list('Concerns', x.concerns), list('Talking points', x.talking_points),
+      h('div', { class: 'row-actions' }, hide)));
   }
 
   // ---- Your weekly rating ----

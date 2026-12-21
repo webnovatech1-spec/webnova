@@ -197,12 +197,19 @@ function taskMeta(t, withLogged) {
   if (t.priority === 'urgent') bits.push(h('span', { class: 'pill pill-alert' }, 'Urgent'));
   if (t.priority === 'high') bits.push(h('span', { class: 'pill pill-warn' }, 'High'));
   if (t.estimate_h === null || t.estimate_h === undefined) bits.push(h('span', { class: 'pill pill-warn' }, 'Needs an estimate'));
+  if (t.ai_estimate && (t.estimate_h === null || t.estimate_h === undefined)) bits.push(aiHint(t));
   if (t.assigned_by_name) bits.push(`From ${t.assigned_by_name}`);
   if (t.carryover_count) bits.push(`Carried over ${t.carryover_count} day${t.carryover_count === 1 ? '' : 's'}`);
   if (withLogged && t.logged_today_min) bits.push(`${fmtMin(t.logged_today_min)} today`);
   const out = [];
   bits.forEach((b, i) => { if (i) out.push(' · '); out.push(b); });
   return h('p', { class: 'task-meta' }, out);
+}
+
+/** Plan helper (optional AI): a suggested estimate. Only a hint; the person sets the estimate. */
+function aiHint(t) {
+  return h('span', { class: 'ai-hint', title: 'AI suggestion from how long similar tasks took you. You choose the estimate.' },
+    h('span', { class: 'pill pill-muted' }, 'AI suggestion'), ` about ${fmtHours(t.ai_estimate)}`);
 }
 
 function taskText(t, withLogged) {
@@ -284,7 +291,8 @@ function draftItem(t, d) {
   return h('li', { class: 'task task-draft' },
     h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
-        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project to plan it.'))),
+        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project to plan it.'),
+        t.ai_estimate ? h('p', { class: 'task-meta' }, aiHint(t)) : null)),
     h('div', { class: 'row-actions' }, sel,
       h('button', {
         type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'discard-' + t.id,

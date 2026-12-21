@@ -8,7 +8,7 @@
  *  - Email: today's send count against the daily quota.
  *  - Account: sign out.
  * Projects, Targets, Score weights, Holidays and launch, and Rules are in
- * admin.js.
+ * admin.js; the optional AI settings are in ai-settings.js.
  *
  * Shows the last-known list at once, then refreshes from the server.
  * Changes are optimistic and go through the offline queue.
@@ -19,13 +19,15 @@ import { h, mount, card, empty, dialog, confirmDialog, toast, icon, busy } from 
 import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtDate } from '../fmt.js';
 import { renderAdmin } from './admin.js';
+import { renderAiSettings } from './ai-settings.js';
 
 const CACHE_KEY = 'cache:mgrPeople';
 
 // Settings sections (#/settings/<key>). "people" is this file; the rest are in admin.js.
 const SECTIONS = [
   { key: 'people', label: 'People' }, { key: 'projects', label: 'Projects' }, { key: 'targets', label: 'Targets' },
-  { key: 'scores', label: 'Score weights' }, { key: 'calendar', label: 'Holidays and launch' }, { key: 'rules', label: 'Rules' }
+  { key: 'scores', label: 'Score weights' }, { key: 'calendar', label: 'Holidays and launch' }, { key: 'rules', label: 'Rules' },
+  { key: 'ai', label: 'AI' }
 ];
 
 export function renderSettings(container, app, section) {
@@ -34,6 +36,7 @@ export function renderSettings(container, app, section) {
     h('a', { href: `#/settings/${s.key}`, class: 'chip' + (s.key === current ? ' chip-on' : ''), 'aria-current': s.key === current ? 'page' : null }, s.label)));
   const body = h('div', { class: 'stack' });
   mount(container, pageHeader('Settings'), nav, body);
+  if (current === 'ai') { renderAiSettings(body); return; }
   if (current !== 'people') { renderAdmin(body, app, current); return; }
   let data = store.get(CACHE_KEY);
 

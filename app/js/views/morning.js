@@ -8,6 +8,7 @@
  *    overloaded people, people not checked in 30 minutes after their shift
  *    started (with Nudge), stuck tasks, and the email quota warning. Every
  *    item has "Seen". "All clear" in large type when nothing needs you.
+ *  - Patterns: up to 3 optional AI observations (labelled, dismissable).
  *  - New ideas (Adopt / Not now) and what people learned (Send kudos).
  *  - Tasks done per day, this week next to last week, with a table view.
  *  - The check-in grid: every active member's status today; a name opens
@@ -41,7 +42,7 @@ export function renderMorning(container, app, onCounts) {
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
-    mount(body, figures(data.figures), needsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
+    mount(body, figures(data.figures), needsCard(), patternsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
   };
 
   async function load(manual) {
@@ -194,6 +195,19 @@ export function renderMorning(container, app, onCounts) {
         }
       }]
     });
+  }
+
+  // ---- Patterns (optional AI, Ai.gs) ----
+  function patternsCard() {
+    const list = data.patterns || [];
+    if (!list.length) return null;
+    const hide = () => act('aiDismiss', { feature: 'patterns', period_key: data.today }, 'Hide patterns', () => { data.patterns = []; });
+    return card('Patterns',
+      h('p', { class: 'small muted' }, h('span', { class: 'pill pill-muted' }, 'AI suggestion'), ' From anonymised team data. Check before acting; AI never decides a score.'),
+      h('ul', { class: 'needs' }, list.map((o) => h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('idea', 18), h('p', null, o.text)),
+        o.based_on ? h('p', { class: 'small muted' }, 'Based on: ' + o.based_on) : null))),
+      h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: hide }, 'Dismiss')));
   }
 
   // ---- Ideas and learnings ----

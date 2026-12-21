@@ -5,7 +5,8 @@
  * change shows the date the new hours start), my leave (days this month
  * and this year, their own only), what
  * the Today screen shows (blocks on and off), goals, reminders, sharing
- * and accent colour, light or dark theme, the notes thread, and sign out
+ * and accent colour, light or dark theme, the weekly AI tip on or off (only
+ * when the manager has tips on), the notes thread, and sign out
  * (which warns first if offline changes are still waiting).
  *
  * Each "Edit" opens the same form as the matching setup step and saves
@@ -86,11 +87,30 @@ export function renderMe(app) {
         h('dt', null, 'Note to manager'), h('dd', null, u.note_to_manager || '—'),
         h('dt', null, 'Accent colour'), h('dd', null, accent ? h('span', null, h('span', { class: 'swatch-dot inline-dot', style: { background: accent.hex }, 'aria-hidden': 'true' }), ' ', accent.label) : '—'))),
     card('Appearance', theme.el),
+    opt.ai_tips ? tipsCard(app) : null,
     card('Notes',
       h('p', { class: 'muted' }, 'Your private thread with your manager. Only the two of you see it.'),
       h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => notesSheet() }, icon('note', 18), 'Notes with your manager'))),
     card('Account',
       h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => app.signOut() }, icon('signout', 18), 'Sign out'))));
+}
+
+/** Weekly AI tip on or off. Shown only while the manager has weekly tips switched on. */
+function tipsCard(app) {
+  const on = app.me.ai_tips !== false;
+  const sw = chips({
+    label: 'Weekly tip', value: on ? 'on' : 'off',
+    options: [{ key: 'on', label: 'On' }, { key: 'off', label: 'Off' }],
+    onChange: (v) => {
+      const before = app.me.ai_tips;
+      app.setMe({ ...app.me, ai_tips: v === 'on' });
+      api.enqueue('setAiTips', { on: v === 'on' }, 'Weekly tip')
+        .then((res) => { if (res && res.me) app.setMe(res.me); })
+        .catch((e) => { app.setMe({ ...app.me, ai_tips: before }); toast(e.message, 'error'); });
+    }
+  });
+  return card('Weekly tip', sw.el,
+    h('p', { class: 'small muted' }, 'At the end of the week, one short tip from your own patterns, shown in "Your week". Some drafts and tips are created with AI using anonymised data. AI never decides your score.'));
 }
 
 /** My leave: days this month and this year. Shows the last-known numbers at once, then refreshes. */
