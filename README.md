@@ -2,7 +2,7 @@
 
 The team performance and daily task app for the Web Nova department.
 
-- **App:** https://webnovatech1-spec.github.io/webnova/app/
+- **App:** https://teamapp.webnova.tech/app/
 - **Front end:** `app/`, plain HTML, CSS and JavaScript modules, hosted on GitHub Pages and installable as a PWA. The only file you edit during setup is `app/config.js`.
 - **Back end:** `apps-script/`, Google Apps Script files that are pasted into the Sheet's Apps Script project and deployed as a web app. The Google Sheet is the database.
 - **Guides:** `docs/`
@@ -20,4 +20,6 @@ No secrets live in this repository. The sign-in salt and settings stay in Google
 - Milestone 4 (Scores and Progress: score engine with breakdowns, Progress tab, Team board, full Me tab): done
 - Milestone 5 (Manager, part 1: Morning board with alerts, Tasks tab with filters and Edit, Review queue, Assign permission for members): done
 - Milestone 6 (Manager, part 2: Team tab, person page with notes, day log, hours editor, 1:1 summary and weekly rating; Settings for projects, targets, score weights, holidays and rules): done
-- Milestone 7 (Automations and launch: 15-minute and nightly jobs, reminders, daily digest, week in review, weekend review, draft tasks from the weekly plan, backups, archiving, team guide): built, being tested
+- Milestone 7 (Automations and launch: 15-minute and nightly jobs, reminders, daily digest, week in review, weekend review, draft tasks from the weekly plan, backups, archiving, team guide): done
+- Branding (logo, colours, app icon) and leave totals per month and year: done
+- Milestone 8 (Optional AI: weekend review draft, weekly tip, plan helper, patterns, AI 1:1 summary on the paid tier; anonymised, background only, off until a key is added): done
