@@ -207,11 +207,16 @@ textarea.input { resize: vertical; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: flex; }
 .nav-list li { flex: 1; }
 .nav-link {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  min-height: var(--tabbar-h); text-decoration: none; color: var(--ink-2); font-size: 13px; font-weight: 500; position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: var(--tabbar-h); padding: 0 2px; text-decoration: none; color: var(--ink-2); font-size: 12px; font-weight: 500;
+  line-height: 1.2; position: relative; -webkit-tap-highlight-color: transparent;
 }
+.nav-link svg { flex: none; }
+/* One line per label, so all icons line up; very narrow phones get "…" rather than a second line. */
+.nav-label { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-label-full { display: none; }
 .nav-link.active { color: var(--ink); font-weight: 700; }
-.nav-link.active::before { content: ''; position: absolute; top: 0; left: 25%; right: 25%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
+.nav-link.active::before { content: ''; position: absolute; top: 0; left: 50%; width: 36px; margin-left: -18px; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 .nav-link .badge { position: absolute; top: 6px; right: calc(50% - 26px); margin: 0; }
 .main { padding: 16px 16px calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom)); outline: none; }
 .content { max-width: 1000px; margin: 0 auto; }
@@ -228,6 +233,9 @@ textarea.input { resize: vertical; }
   .nav-link.active { background: var(--panel-2); }
   .nav-link.active::before { top: 10px; bottom: 10px; left: 0; right: auto; width: 3px; height: auto; border-radius: 3px; }
   .nav-link .badge { position: static; margin-left: auto; }
+  .nav-label-full { display: block; }
+  .nav-label-short { display: none; }
+  .nav-link.active::before { margin-left: 0; }
   .main { margin-left: 232px; padding: 32px 40px 48px; }
   .page-title { font-size: 26px; }
   .person-row { grid-template-columns: 1fr auto; }
