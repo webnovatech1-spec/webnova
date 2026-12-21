@@ -35,6 +35,7 @@ const SHELL = [
   'js/views/tasks.js',
   'js/views/wrapup.js',
   'js/views/weekend.js',
+  'js/views/ai-settings.js',
   'js/views/team.js',
   'js/views/progress.js',
   'js/views/board.js',
