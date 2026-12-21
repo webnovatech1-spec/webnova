@@ -5,7 +5,8 @@
 import { h, mount, icon, brandLogo } from '../ui.js';
 
 /**
- * renderShell(root, { tabs: [{ route, label, icon, badge }], active, content, fab })
+ * renderShell(root, { tabs: [{ route, label, short, icon, badge }], active, content, fab })
+ * short: optional shorter label for the phone tab bar.
  * content: an element (the screen). fab: optional floating button.
  */
 export function renderShell(root, { tabs, active, content, fab }) {
@@ -15,7 +16,9 @@ export function renderShell(root, { tabs, active, content, fab }) {
       h('li', null,
         h('a', { href: `#/${t.route}`, class: 'nav-link' + (t.route === active ? ' active' : ''), 'aria-current': t.route === active ? 'page' : null },
           icon(t.icon, 22),
-          h('span', { class: 'nav-label' }, t.label),
+          // Phones show the short label (one line, so every icon sits at the same height); desktop shows the full one.
+          h('span', { class: 'nav-label' + (t.short ? ' nav-label-full' : '') }, t.label),
+          t.short ? h('span', { class: 'nav-label nav-label-short', 'aria-hidden': 'true' }, t.short) : null,
           t.badge ? h('span', { class: 'badge', 'aria-label': `${t.badge} waiting` }, String(t.badge)) : null)))));
   const main = h('main', { class: 'main', id: 'main', tabindex: '-1' }, h('div', { class: 'content' }, content));
   mount(root, h('div', { class: 'shell' }, nav, main, fab || null));

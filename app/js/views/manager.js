@@ -17,9 +17,9 @@ import { renderReview } from './review.js';
 import { store } from '../store.js';
 
 const TABS = [
-  { route: 'board', label: 'Morning board', icon: 'board' },
+  { route: 'board', label: 'Morning board', short: 'Morning', icon: 'board' },
   { route: 'tasks', label: 'Tasks', icon: 'tasks' },
-  { route: 'review', label: 'Review queue', icon: 'review' },
+  { route: 'review', label: 'Review queue', short: 'Review', icon: 'review' },
   { route: 'team', label: 'Team', icon: 'team' },
   { route: 'settings', label: 'Settings', icon: 'settings' }
 ];
