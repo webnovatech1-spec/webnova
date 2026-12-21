@@ -20,11 +20,11 @@ Before you start: finish the setup guide, then run **seedDemoData()** in Apps Sc
 ## C. Manager one-time code and setup (laptop + phone)
 - [ ] Settings → People → **One-time code** next to Ayesha Khan (demo). A 6-digit code appears.
 - [ ] On your phone, open the app and choose **I already have a code**. Enter `ayesha.khan@demo.invalid` and the code. You land on Today, with her shift shown.
-- [ ] Sign out on the phone. Sign in with a new one-time code for **Fahad Ali** (pending). You see "Waiting for your manager's approval".
+- [ ] Sign out on the phone. Sign in with a new one-time code for **Fahad Ali** (pending; the One-time code button is on his card under Sign-ups waiting). You see "Waiting for your manager's approval".
 - [ ] Tap **Review my answers** and go through all 6 steps. Each step shows "Step N of 6", and Back works.
 - [ ] In step 2, pick a shift of 6:00 pm to 2:00 am. It says "ending after midnight". Pick 11:00 am to 1:00 pm: it says a shift must be 4 to 15 hours.
 - [ ] Close the app halfway through a step after typing something, then reopen it. Your typing is still there.
-- [ ] In step 6, try **Finish setup** without choosing who sees your score. It asks you to choose.
+- [ ] In step 6, try **Finish setup** without choosing who sees your score. It asks you to choose. (Use a fresh sign-up: demo people already have a choice filled in.)
 
 ## D. Approval (laptop)
 - [ ] Settings shows **Sign-ups waiting for approval (1)** with Fahad's answers, and a red badge on the Settings tab.
