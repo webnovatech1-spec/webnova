@@ -21,8 +21,11 @@
  *  - At the end of the week: "Your week" and the weekend review (weekend.js).
  *  - Plan mode lists draft tasks from last week's plan: choose a project
  *    for each, or "Not needed".
+ *  - Once the day has started, any open task can be started in one tap
+ *    (startTask: it joins today's plan; one with no estimate asks for one).
+ *    Work mode folds the other open tasks away under "Other open tasks".
  */
-import { h, mount, card, empty, icon, toast } from '../ui.js';
+import { h, mount, card, empty, icon, toast, chips, openSheet } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, fmtMoney, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
@@ -302,10 +305,39 @@ function draftItem(t, d) {
       }, 'Not needed')));
 }
 
-function openItem(t) {
+/** The day is running: checked in and not checked out yet. */
+const dayRunning = (d) => !!(d && d.day && d.day.checkin_at && !d.day.checkout_at);
+
+/**
+ * Start a task in one tap (it joins today's plan and the timer starts). A task
+ * with no estimate asks for one first, because estimates lock when work starts.
+ */
+export function startTask(t) {
+  if (t.estimate_h !== null && t.estimate_h !== undefined) return startBlock('task', t);
+  const est = chips({ label: 'Estimate', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })) });
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  openSheet({
+    title: `Start "${t.title}"`,
+    body: [h('p', { class: 'small muted' }, 'How long will it take? The estimate locks once you start.'), est.el, err],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Start', kind: 'primary', onClick: async () => {
+        const v = est.get();
+        if (v === null) { err.textContent = 'Please choose an estimate.'; return false; }
+        const r = await act('planChange', { op: 'update', task_id: t.id, estimate_h: v }, `Estimate for "${t.title}"`);
+        if (!r.ok) { err.textContent = r.message; return false; }
+        startBlock('task', { ...t, estimate_h: v });
+        return true;
+      }
+    }]
+  });
+  return Promise.resolve({ ok: true });
+}
+
+function openItem(t, d) {
   return h('li', { class: 'task' },
     h('div', { class: 'task-row' },
       taskText(t),
+      dayRunning(d) ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'ostart-' + t.id, onclick: () => startTask(t) }, icon('play', 16), 'Start') : null,
       h('button', {
         type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'add-' + t.id,
         onclick: () => act('planChange', { op: 'add', task_id: t.id }, `Add "${t.title}" to today`, (dd) => {
@@ -333,7 +365,7 @@ function planMode(d, app, beforeStart) {
       h('div', { class: 'row-actions' },
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => addTaskSheet(app) }, icon('plus', 18), 'Add task'))),
     card('Open tasks',
-      (d.open_tasks || []).length ? h('ul', { class: 'task-list' }, d.open_tasks.map((t) => (t.draft ? draftItem(t, d) : openItem(t))))
+      (d.open_tasks || []).length ? h('ul', { class: 'task-list' }, d.open_tasks.map((t) => (t.draft ? draftItem(t, d) : openItem(t, d))))
         : h('p', { class: 'muted' }, 'No other open tasks. Tasks assigned to you appear here.'))
   ];
 
@@ -375,6 +407,7 @@ function workMode(d, app) {
   return [
     nowCard(d, app),
     planListWork(d, app),
+    openTasksWork(d),
     ...optionalBlocks(d),
     card('Day log', ...dayLogBody(d.log || [], d.work_date, !!(d.day && d.day.overtime), app)),
     h('div', { class: 'start-block' },
@@ -382,6 +415,16 @@ function workMode(d, app) {
         icon('wrap', 18), 'Start check-out'),
       d.wrap_from ? h('p', { class: 'small muted center' }, `Wrap-up opens by itself at ${fmtTime(d.wrap_from)}.`) : null)
   ];
+}
+
+/** Work mode: other open tasks (not in today's plan), folded away, each with Start. */
+function openTasksWork(d) {
+  const list = (d.open_tasks || []).filter((t) => !t.draft);
+  if (!list.length) return null;
+  return h('details', { class: 'card details-card' },
+    h('summary', { class: 'card-title' }, `Other open tasks (${list.length})`),
+    h('ul', { class: 'task-list' }, list.map((t) => h('li', { class: 'task' }, h('div', { class: 'task-row' }, taskText(t),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'wstart-' + t.id, onclick: () => startTask(t) }, icon('play', 16), 'Start'))))));
 }
 
 /** A labelled progress bar: "Proposals 12 of 30". */

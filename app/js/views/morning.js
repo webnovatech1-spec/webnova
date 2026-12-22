@@ -11,8 +11,13 @@
  *  - Patterns: up to 3 optional AI observations (labelled, dismissable).
  *  - New ideas (Adopt / Not now) and what people learned (Send kudos).
  *  - Tasks done per day, this week next to last week, with a table view.
- *  - The check-in grid: every active member's status today; a name opens
- *    their page in Team.
+ *  - The check-in grid: every active member's status today, what they are
+ *    doing now and today's plan done / planned; a name opens their page.
+ *  - Every figure opens what it counts (a place on the board, or the
+ *    overdue or done tasks list). Sign-ups waiting show under Needs you now.
+ *    Several late check-ins are one line with "Nudge all".
+ *  - Mondays: "Last week in brief" (tasks done, best outcomes, overdue work
+ *    by project, who may need support).
  * Shows the last-known board at once, then refreshes.
  */
 import * as api from '../api.js';
@@ -42,7 +47,7 @@ export function renderMorning(container, app, onCounts) {
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
-    mount(body, figures(data.figures), needsCard(), patternsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
+    mount(body, figures(data.figures), weekCard(data.week_summary), needsCard(), patternsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
   };
 
   async function load(manual) {
@@ -76,32 +81,63 @@ export function renderMorning(container, app, onCounts) {
   const drop = (list, item) => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1); };
 
   // ---- Six figures ----
+  // Each figure opens what it counts: a place on this board, or the matching task list.
   function figures(f) {
-    const tile = (label, value, sub, alert) => h('div', { class: 'fig' + (alert ? ' fig-alert' : '') },
-      h('p', { class: 'fig-label' }, label), h('p', { class: 'fig-value' }, value), sub ? h('p', { class: 'fig-sub' }, sub) : null);
+    const jump = (id) => () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const tile = (label, value, sub, alert, go) => {
+      const inner = [h('p', { class: 'fig-label' }, label), h('p', { class: 'fig-value' }, value), sub ? h('p', { class: 'fig-sub' }, sub) : null];
+      const cls = 'fig fig-link' + (alert ? ' fig-alert' : '');
+      return typeof go === 'string' ? h('a', { class: cls, href: go }, inner)
+        : h('button', { type: 'button', class: cls, onclick: go }, inner);
+    };
     const later = [f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).join(' · ');
     const diff = f.done_this_week - f.done_last_week;
     return h('div', { class: 'figs' },
-      tile('Checked in', `${f.checked_in} of ${f.due_now}`, later || null, f.checked_in < f.due_now),
-      tile('Blocked', String(f.blocked), f.blocked ? 'open blockers' : null, f.blocked > 0),
-      tile('Overloaded', String(f.overloaded), f.overloaded ? 'people today' : null, f.overloaded > 0),
-      tile('Overdue tasks', String(f.overdue), null, f.overdue > 0),
-      tile('New ideas', String(f.new_ideas)),
+      tile('Checked in', `${f.checked_in} of ${f.due_now}`, later || null, f.checked_in < f.due_now, jump('board-grid')),
+      tile('Blocked', String(f.blocked), f.blocked ? 'open blockers' : null, f.blocked > 0, jump('board-needs')),
+      tile('Overloaded', String(f.overloaded), f.overloaded ? 'people today' : null, f.overloaded > 0, jump('board-needs')),
+      tile('Overdue tasks', String(f.overdue), null, f.overdue > 0, '#/projects/overdue'),
+      tile('New ideas', String(f.new_ideas), null, false, jump(data.ideas.length ? 'board-ideas' : 'board-needs')),
       tile('Done this week', String(f.done_this_week),
-        diff === 0 ? 'same as last week so far' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than last week so far`));
+        diff === 0 ? 'same as last week so far' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than last week so far`, false, '#/projects/done'));
+  }
+
+  // ---- Last week in brief (Mondays) ----
+  function weekCard(w) {
+    if (!w) return null;
+    const diff = w.done - w.done_before;
+    return card('Last week in brief',
+      h('p', null, `${w.done} tasks done`, w.done_before || w.done ? ` (${diff === 0 ? 'same as' : `${Math.abs(diff)} ${diff > 0 ? 'more than' : 'fewer than'}`} the week before).` : '.'),
+      w.outcomes.length ? [h('h3', { class: 'sub-title' }, 'Best outcomes'),
+        h('ul', { class: 'plain-list' }, w.outcomes.map((o) => h('li', null, h('strong', null, o.outcome), ` · ${o.name}, "${o.title}"`,
+          o.impact === 'high' ? [' ', h('span', { class: 'pill pill-accent' }, 'High impact')] : null)))] : null,
+      w.overdue_by_project.length ? [h('h3', { class: 'sub-title' }, 'Overdue now, by project'),
+        h('ul', { class: 'plain-list' }, w.overdue_by_project.map((x) => h('li', null, `${x.project}: ${x.count} overdue`))),
+        h('a', { class: 'btn btn-ghost btn-small', href: '#/projects/overdue' }, 'Open overdue tasks')] : null,
+      h('h3', { class: 'sub-title' }, 'Who may need support'),
+      w.support.length ? h('ul', { class: 'plain-list' }, w.support.map((s) => h('li', null,
+        h('a', { href: `#/team/${encodeURIComponent(s.user_id)}` }, s.name), `: ${s.reasons.join(', ')}`)))
+        : h('p', { class: 'muted small' }, 'No one stood out last week.'),
+      h('p', { class: 'small muted' }, 'Shown on Mondays. Only you see this.'));
   }
 
   // ---- Needs you now ----
   function needsCard() {
-    if (data.all_clear) {
-      return h('section', { class: 'card all-clear' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
-        h('p', { class: 'muted' }, 'Nothing needs you right now.'));
-    }
+    const allClear = () => h('section', { class: 'card all-clear', id: 'board-needs' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
+      h('p', { class: 'muted' }, 'Nothing needs you right now.'));
+    if (data.all_clear && !data.pending) return allClear();
     const n = data.needs;
     const seenBtn = (list, item, payload) => h('button', { type: 'button', class: 'btn btn-ghost btn-small',
       onclick: () => act('mgrSeen', payload, 'Mark as seen', () => drop(list, item)) }, 'Seen');
     const personLink = (id, name) => h('a', { href: `#/team/${encodeURIComponent(id)}`, class: 'need-name' }, name);
     const rows = [];
+
+    // Sign-ups waiting for approval (they can't use the app until approved).
+    if (data.pending) {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('team', 18), h('p', null, `${data.pending} ${data.pending === 1 ? 'person is' : 'people are'} waiting for approval`)),
+        h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-primary btn-small', href: '#/team/manage' }, 'Review sign-ups'))));
+    }
 
     n.blockers.forEach((b) => {
       const reply = h('textarea', { class: 'input', rows: '2', maxlength: '500', 'aria-label': `Reply to ${b.name}` });
@@ -148,7 +184,8 @@ export function renderMorning(container, app, onCounts) {
           seenBtn(n.overload, a, { alert_id: a.alert_id }))));
     });
 
-    n.missing.forEach((m) => {
+    if (n.missing.length === 1) {
+      const m = n.missing[0];
       const nudge = h('button', { type: 'button', class: 'btn btn-primary btn-small', disabled: m.nudged }, m.nudged ? 'Nudged today' : 'Nudge');
       nudge.addEventListener('click', () => nudgeSheet(m));
       rows.push(h('li', { class: 'need' },
@@ -156,7 +193,28 @@ export function renderMorning(container, app, onCounts) {
         h('p', { class: 'need-detail' }, `Shift started at ${fmtTime(m.shift_start)}.`),
         h('div', { class: 'row-actions' }, nudge,
           seenBtn(n.missing, m, { type: 'missed_checkin', user_id: m.user_id, work_date: m.work_date }))));
-    });
+    } else if (n.missing.length > 1) {
+      // Several late check-ins: one line, with Nudge all and Seen for all.
+      const left = n.missing.filter((m) => !m.nudged);
+      const nudgeAll = h('button', { type: 'button', class: 'btn btn-primary btn-small', disabled: !left.length }, left.length ? `Nudge all (${left.length})` : 'All nudged today');
+      nudgeAll.addEventListener('click', async () => {
+        nudgeAll.disabled = true;
+        let sent = 0;
+        for (const m of left) {
+          try { await api.enqueue('mgrNudge', { user_id: m.user_id, text: '' }, `Nudge ${m.name}`); m.nudged = true; sent++; } catch (e) { toast(e.message, 'error'); }
+        }
+        store.set(KEY, data); draw();
+        if (sent) toast(`Nudge sent to ${sent} ${sent === 1 ? 'person' : 'people'}.`);
+      });
+      const seenAll = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: async () => {
+        for (const m of [...n.missing]) await act('mgrSeen', { type: 'missed_checkin', user_id: m.user_id, work_date: m.work_date }, 'Mark as seen', () => drop(n.missing, m));
+      } }, 'Seen');
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('clock', 18), h('p', null, `${n.missing.length} people haven't checked in`)),
+        h('ul', { class: 'plain-list need-detail' }, n.missing.map((m) => h('li', null, personLink(m.user_id, m.name),
+          ` · shift started ${fmtTime(m.shift_start)}`, m.nudged ? [' ', h('span', { class: 'pill' }, 'Nudged')] : null))),
+        h('div', { class: 'row-actions' }, nudgeAll, seenAll)));
+    }
 
     n.stuck.forEach((a) => {
       rows.push(h('li', { class: 'need' },
@@ -174,11 +232,10 @@ export function renderMorning(container, app, onCounts) {
         h('div', { class: 'row-actions' }, seenBtn(n.quota, a, { alert_id: a.alert_id }))));
     });
 
-    if (!rows.length) {
-      return h('section', { class: 'card all-clear' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
-        h('p', { class: 'muted' }, 'Nothing needs you right now.'));
-    }
-    return card('Needs you now', h('ul', { class: 'needs' }, rows));
+    if (!rows.length) return allClear();
+    const c = card('Needs you now', h('ul', { class: 'needs' }, rows));
+    c.id = 'board-needs';
+    return c;
   }
 
   function nudgeSheet(m) {
@@ -213,7 +270,7 @@ export function renderMorning(container, app, onCounts) {
   // ---- Ideas and learnings ----
   function ideasCard() {
     if (!data.ideas.length) return null;
-    return card('New ideas', h('ul', { class: 'needs' }, data.ideas.map((i) => h('li', { class: 'need' },
+    return withId('board-ideas', card('New ideas', h('ul', { class: 'needs' }, data.ideas.map((i) => h('li', { class: 'need' },
       h('div', { class: 'need-head' }, icon('idea', 18), h('p', null, h('strong', null, i.title))),
       i.why ? h('p', { class: 'need-detail' }, i.why) : null,
       h('p', { class: 'small muted' }, `From ${i.name}, ${fmtDay(i.created_at.slice(0, 10))}`),
@@ -221,7 +278,7 @@ export function renderMorning(container, app, onCounts) {
         h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => act('mgrIdea', { idea_id: i.id, status: 'adopted' }, 'Adopt idea',
           () => { drop(data.ideas, i); data.figures.new_ideas = data.ideas.length; toast('Adopted. It shows on the team feed.'); }) }, 'Adopt'),
         h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => act('mgrIdea', { idea_id: i.id, status: 'later' }, 'Not now',
-          () => { drop(data.ideas, i); data.figures.new_ideas = data.ideas.length; }) }, 'Not now'))))));
+          () => { drop(data.ideas, i); data.figures.new_ideas = data.ideas.length; }) }, 'Not now')))))));
   }
 
   function learnedCard() {
@@ -275,15 +332,20 @@ function chartCard(p, todayKey) {
   return card('Tasks done per day', legend, h('div', { class: 'dpd', role: 'list', 'aria-label': 'Tasks done per day, Monday to Saturday' }, cols), table);
 }
 
-// ---- Check-in grid ----
+/** Give a card an id (so a figure can scroll to it). */
+function withId(id, el) { if (el) el.id = id; return el; }
+
+// ---- Check-in grid: status, what they're doing now, and today's plan done / planned ----
 function gridCard(grid) {
-  if (!grid.length) return card('Check-ins today', empty('No active team members yet', 'Approve sign-ups in Settings.'));
-  return card('Check-ins today', h('ul', { class: 'grid-list' }, grid.map((g) => {
+  if (!grid.length) return withId('board-grid', card('Check-ins today', empty('No active team members yet', 'Approve sign-ups in Team → Manage people.')));
+  return withId('board-grid', card('Check-ins today', h('ul', { class: 'grid-list' }, grid.map((g) => {
     const s = GRID[g.status] || { label: g.status, cls: '' };
     let sub = s.label;
     if (g.status === 'checked_in' || g.status === 'checked_out') sub += g.checkin_at ? `, ${fmtTime(g.checkin_at)}${g.checked_in_late ? ' (late)' : ''}` : '';
     if (g.status === 'not_due' && g.shift_start) sub += `, starts ${fmtTime(g.shift_start)}`;
+    const plan = g.plan_total ? `${g.plan_done} of ${g.plan_total} done` : '';
     return h('li', null, h('a', { class: 'grid-tile ' + s.cls, href: `#/team/${encodeURIComponent(g.id)}` },
-      h('span', { class: 'grid-name' }, g.name), h('span', { class: 'grid-status' }, sub)));
-  })));
+      h('span', { class: 'grid-name' }, g.name), h('span', { class: 'grid-status' }, sub),
+      g.now || plan ? h('span', { class: 'grid-now' }, [g.now, plan].filter(Boolean).join(' · ')) : null));
+  }))));
 }

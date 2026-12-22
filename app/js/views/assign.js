@@ -1,6 +1,6 @@
 /*
  * assign.js — The Assign tab, for members the manager allowed to assign
- * tasks (Settings → People → "Can assign tasks").
+ * tasks (Team → Manage people → "Can assign tasks").
  *
  *  - The same "Assign a task" form as the manager's (their note is kept on
  *    the task, so the person sees it there).

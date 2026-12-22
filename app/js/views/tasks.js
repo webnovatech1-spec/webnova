@@ -1,13 +1,22 @@
 /*
- * tasks.js — The manager's Tasks tab.
+ * tasks.js — The manager's Projects tab (projects and every task).
  *
- *  - Every task across the team (open ones, plus done and cancelled ones
- *    from the last 60 days), sorted by due date.
- *  - Filters: person, project and status (All, Open, Overdue, Blocked,
- *    Done, Cancelled). "Open their tasks" on the Morning board arrives here
- *    with the person already chosen (#/tasks/<person id>).
- *  - "Assign a task": task, assignee, project, due date, estimate, priority
- *    and an optional note. It appears in the person's Plan mode. The
+ *  - Projects (#/projects, opens first): each project's type, hours this
+ *    week and month, open, overdue and done tasks and who is working on it,
+ *    with Add a project, Edit and "See tasks".
+ *  - One project (#/projects/<id>): its overview and Edit, then its tasks
+ *    with person and status filters. "Assign a task" starts on that project.
+ *  - All tasks (#/projects/all): every task (open ones, plus done and
+ *    cancelled ones from the last 60 days), sorted by due date, with
+ *    person, project and status filters (All, Open, Overdue, Blocked, Done,
+ *    Cancelled). "Open their tasks" on the Morning board arrives here with
+ *    the person already chosen (#/tasks/<person id>).
+ *  - Search (title, person or project) on every task list, and the
+ *    repeating tasks under the list, with Stop.
+ *  - #/projects/overdue and #/projects/done: All tasks with that filter.
+ *  - "Assign a task": task, one or more people (each gets their own copy),
+ *    project, Repeat (no, every work day, every week), due date, estimate,
+ *    priority and an optional note. It appears in the person's Plan mode. The
  *    project starts on the last one used; "+ New project" adds one on the
  *    spot (manager only).
  *  - Edit on open tasks: reassign, due date, priority, estimate (also once
@@ -17,16 +26,17 @@
  *
  * Also exports the shared pieces (assignSheet, editSheet, taskRow) used by
  * the members' Assign tab (assign.js).
- * Shows the last-known list at once, then refreshes from the server.
+ * Shows the last-known data at once, then refreshes from the server.
  */
 import * as api from '../api.js';
 import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
-import { projectPicker, quickProject } from '../projects.js';
+import { projectPicker, quickProject, projectList, projectSheet, mergeProject, WEEKDAYS, REPEAT_OPTIONS } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
+const SETTINGS_KEY = 'cache:mgrSettings'; // shared with Settings (admin.js)
 const PRESETS = [0.5, 1, 2, 4, 8];
 const OPEN = ['open', 'in_progress', 'blocked'];
 export const STATUS = { open: 'Open', in_progress: 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' };
@@ -37,38 +47,122 @@ const FILTERS = [
 const PRIO_OPTIONS = [{ key: 'normal', label: 'Normal' }, { key: 'high', label: 'High' }, { key: 'urgent', label: 'Urgent' }];
 const PRIO_RANK = { urgent: 0, high: 1, normal: 2 };
 
-export function renderTasks(container, app, personArg) {
-  let data = store.get(CACHE_KEY);
-  const f = { person: personArg || '', project: '', status: 'open' };
+/**
+ * The Projects tab. where: { view, id }
+ *   view 'projects' → the project list (#/projects)
+ *   view 'project'  → one project and its tasks (#/projects/<project id>)
+ *   view 'all'      → every task (#/projects/all); id = a person to filter on
+ *                     (the Morning board's "Open their tasks", #/tasks/<person id>)
+ */
+export function renderTasks(container, app, where) {
+  const view = where.view || 'projects';
+  let data = store.get(CACHE_KEY);       // tasks, active people and active projects
+  let sdata = store.get(SETTINGS_KEY);   // projects with their overview (shared with Settings)
+  const f = { person: view === 'all' ? (where.id || '') : '', project: '', status: where.status || 'open', q: '' };
   const body = h('div', { class: 'stack' });
   const assignBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
     if (!data) { toast('Still loading. Try again in a moment.'); return; }
-    assignSheet({ people: data.people, projects: data.projects, action: 'mgrAssignTask', withNote: 'note', onDone: (t) => { data.tasks.unshift(t); save(); } });
+    assignSheet({ people: data.people, projects: data.projects, projectId: view === 'project' ? where.id : '', action: 'mgrAssignTask', withNote: 'note',
+      repeat: true, onDone: (t) => { data.tasks.unshift(t); save(); },
+      onRepeat: (r) => { data.repeats = [...(data.repeats || []), r]; save(); load(); } });
   } }, icon('plus', 18), 'Assign a task');
-  mount(container, pageHeader('Tasks', 'Every task across the team.', assignBtn), body);
+  const nav = h('nav', { class: 'subnav', 'aria-label': 'Projects sections' }, [['projects', 'Projects', '#/projects'], ['all', 'All tasks', '#/projects/all']].map(([k, label, href]) => {
+    const on = k === view.replace(/^project$/, 'projects');
+    return h('a', { href, class: 'chip' + (on ? ' chip-on' : ''), 'aria-current': on ? 'page' : null }, label);
+  }));
+  mount(container, pageHeader('Projects', 'Your projects and every task across the team.', assignBtn), nav, body);
 
   const save = () => { store.set(CACHE_KEY, data); draw(); };
+  const onSaved = (p) => {
+    sdata = sdata || { projects: [] };
+    mergeProject(sdata, p); store.set(SETTINGS_KEY, sdata);
+    if (data) { // keep the Assign form's list in step: active projects only
+      mergeProject(data, p);
+      data.projects = data.projects.filter((x) => !x.archived);
+      store.set(CACHE_KEY, data);
+    }
+    draw();
+  };
+  const projectsOf = () => (sdata && sdata.projects) || (data && data.projects) || [];
 
   const draw = () => {
+    if (view === 'projects') return drawProjects();
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
+    if (view === 'project') return drawProject();
+    return drawTasks(null);
+  };
+
+  // ---- The project list ----
+  function drawProjects() {
+    const add = h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => projectSheet(null, onSaved) }, icon('plus', 16), 'Add a project');
+    mount(body, card(null,
+      h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Projects'), add),
+      h('p', { class: 'small muted' }, 'Hours, tasks and people per project. Time on Client projects counts as client hours. Open a project to see and manage its tasks.'),
+      sdata || data ? projectList(projectsOf(), { onEdit: (p) => projectSheet(p, onSaved), onOpen: (p) => { location.hash = `#/projects/${encodeURIComponent(p.id)}`; } })
+        : h('p', { class: 'muted' }, 'Loading…')));
+  }
+
+  // ---- One project: its overview, then its tasks ----
+  function drawProject() {
+    const p = projectsOf().find((x) => x.id === where.id) || (data.tasks.find((t) => t.project_id === where.id) ? { id: where.id, name: data.tasks.find((t) => t.project_id === where.id).project_name } : null);
+    if (!p) { mount(body, card(null, empty('Project not found', 'It may have been removed.')), h('a', { class: 'btn btn-ghost btn-small', href: '#/projects' }, icon('back', 16), 'Projects')); return; }
+    const head = card(null,
+      h('a', { class: 'btn btn-ghost btn-small back-link', href: '#/projects' }, icon('back', 16), 'Projects'),
+      projectList([p], { onEdit: (x) => projectSheet(x, onSaved) }));
+    drawTasks(p, head);
+  }
+
+  // ---- A task list with filters (all tasks, or one project's) ----
+  function drawTasks(project, head) {
     const today = data.today || dateKey(api.serverNow());
-    const people = [...new Map(data.tasks.map((t) => [t.assignee_id, t.assignee_name + (t.assignee_active ? '' : ' (deactivated)')])).entries()]
+    const pool = project ? data.tasks.filter((t) => t.project_id === project.id) : data.tasks;
+    const people = [...new Map(pool.map((t) => [t.assignee_id, t.assignee_name + (t.assignee_active ? '' : ' (deactivated)')])).entries()]
       .sort((a, b) => a[1].localeCompare(b[1]));
-    const projects = [...new Map(data.tasks.map((t) => [t.project_id, t.project_name])).entries()].filter((p) => p[1]).sort((a, b) => a[1].localeCompare(b[1]));
+    const projects = [...new Map([...data.tasks.map((t) => [t.project_id, t.project_name]), ...(data.projects || []).map((x) => [x.id, x.name])]).entries()]
+      .filter((x) => x[1]).sort((a, b) => a[1].localeCompare(b[1]));
     const sel = (label, value, options, key) => {
       const s = h('select', { class: 'input', 'aria-label': label, onchange: () => { f[key] = s.value; draw(); } },
         h('option', { value: '' }, label), options.map(([id, name]) => h('option', { value: id, selected: id === value }, name)));
       return s;
     };
     const status = chips({ options: FILTERS, value: f.status, onChange: (v) => { f.status = v; draw(); } });
-    const list = data.tasks.filter((t) => (!f.person || t.assignee_id === f.person) && (!f.project || t.project_id === f.project) && matches(t, f.status, today))
-      .sort(byDue);
-    mount(body,
-      h('div', { class: 'filters' }, sel('Everyone', f.person, people, 'person'), sel('All projects', f.project, projects, 'project'), status.el),
-      card(null, list.length
+    // Search: task title, person or project. Only the list redraws while typing, so the box keeps focus.
+    const search = h('input', { class: 'input', type: 'search', placeholder: 'Search tasks', 'aria-label': 'Search tasks', value: f.q });
+    const listCard = h('div');
+    const drawList = () => {
+      const q = f.q.trim().toLowerCase();
+      const list = pool.filter((t) => (!f.person || t.assignee_id === f.person) && (project || !f.project || t.project_id === f.project) && matches(t, f.status, today)
+        && (!q || `${t.title} ${t.assignee_name} ${t.project_name}`.toLowerCase().includes(q)))
+        .sort(byDue);
+      mount(listCard, card(null, list.length
         ? h('ul', { class: 'task-list' }, list.map((t) => taskRow(t, today, { showPerson: true, onEdit: OPEN.includes(t.status) ? () => edit(t) : null })))
-        : empty('No tasks here', f.status === 'all' && !f.person && !f.project ? 'Use "Assign a task" to give someone work.' : 'Try another filter.')));
-  };
+        : empty('No tasks here', q ? 'No task matches your search.' : f.status === 'all' && !f.person && !f.project ? 'Use "Assign a task" to give someone work.' : 'Try another filter.')));
+    };
+    search.addEventListener('input', () => { f.q = search.value; drawList(); });
+    drawList();
+    mount(body, head || null,
+      h('div', { class: 'filters' }, search, sel('Everyone', f.person, people, 'person'), project ? null : sel('All projects', f.project, projects, 'project'), status.el),
+      listCard, repeatsCard(project));
+  }
+
+  // ---- Repeating tasks (all of them, or one project's), with Stop ----
+  function repeatsCard(project) {
+    const list = (data.repeats || []).filter((r) => !project || r.project_id === project.id);
+    if (!list.length) return null;
+    return card('Repeating tasks',
+      h('p', { class: 'small muted' }, 'A fresh task is made by itself on each day it repeats, straight into the person\'s plan.'),
+      h('ul', { class: 'task-list' }, list.map((r) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
+        h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title),
+          h('p', { class: 'task-meta' }, [r.assignee_name, r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`, r.mine ? 'Added by them' : ''].filter(Boolean).join(' · '))),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: async () => {
+          if (!await confirmDialog('Stop this repeating task?', `No new "${r.title}" tasks will be made. Tasks already made stay as they are.`, 'Stop repeating')) return;
+          try {
+            await api.send('mgrSaveRepeat', { stop: r.id });
+            data.repeats = data.repeats.filter((x) => x.id !== r.id); save();
+            toast('Stopped.');
+          } catch (e) { toast(e.message, 'error'); }
+        } }, 'Stop'))))));
+  }
 
   function edit(t) {
     editSheet(t, {
@@ -80,11 +174,12 @@ export function renderTasks(container, app, personArg) {
   const load = async () => {
     try {
       await api.flush();
-      data = await api.read('mgrTasks');
-      store.set(CACHE_KEY, data);
+      const [d, s] = await Promise.all([api.read('mgrTasks'), api.read('mgrSettings')]);
+      data = d; sdata = s;
+      store.set(CACHE_KEY, data); store.set(SETTINGS_KEY, sdata);
       draw();
     } catch (e) {
-      if (!data) mount(body, card(null, empty('Couldn\'t load tasks', e.message)));
+      if (!data && !sdata) mount(body, card(null, empty('Couldn\'t load projects and tasks', e.message)));
       else if (e.code !== 'OFFLINE') toast(e.message, 'error');
     }
   };
@@ -92,7 +187,6 @@ export function renderTasks(container, app, personArg) {
   draw();
   load();
 }
-
 /** Open tasks first, by due date (no date last) then priority; finished ones after, most recent due date first. */
 function byDue(a, b) {
   const ao = OPEN.includes(a.status), bo = OPEN.includes(b.status);
@@ -133,27 +227,44 @@ export function taskRow(t, today, opts) {
 }
 
 /**
- * The assign form. opts: { people, projects, action, withNote, assigneeId (optional: chosen already), onDone(task) }
+ * The assign form. opts: { people, projects, action, withNote, assigneeId and projectId (optional: chosen already),
+ *   repeat (manager: offer "Repeat"), onDone(task), onRepeat(repeat) }
+ * Tick one or more people: each gets their own copy of the task.
  * withNote: 'note' (the manager's note goes to the person's notes) or 'task'
  * (an assigner's note is kept on the task).
  */
 export function assignSheet(opts) {
   if (!(opts.people || []).length) { toast('No active team members yet.', 'error'); return; }
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off' });
-  const who = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a person'),
-    opts.people.map((p) => h('option', { value: p.id, selected: p.id === opts.assigneeId }, `${p.name} (${p.role_label})`)));
-  const project = projectPicker(opts.projects, { hint: (opts.projects || []).length ? null : 'No projects yet.' });
+  const picked = new Set(opts.assigneeId ? [opts.assigneeId] : []);
+  const pickCount = h('p', { class: 'field-hint' });
+  const showCount = () => { pickCount.textContent = picked.size > 1 ? `${picked.size} people: each gets their own copy.` : ''; };
+  const who = h('div', { class: 'pick-list', role: 'group', 'aria-label': 'Assign to' }, opts.people.map((p) => {
+    const box = h('input', { type: 'checkbox', checked: picked.has(p.id) });
+    box.addEventListener('change', () => { if (box.checked) picked.add(p.id); else picked.delete(p.id); showCount(); });
+    return h('label', { class: 'pick' }, box, h('span', null, p.name, h('span', { class: 'small muted' }, ` ${p.role_label}`)));
+  }));
+  const project = projectPicker(opts.projects, { preset: opts.projectId || '', hint: (opts.projects || []).length ? null : 'No projects yet.' });
   // The manager can add a project right here (assigners can't).
   const newProject = opts.action === 'mgrAssignTask' ? quickProject((p) => { project.add(p); toast(`Project "${p.name}" added.`); }) : null;
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });
+  const dueField = field('Due date (optional)', due);
   const est = chips({ label: 'Estimate (optional)', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })) });
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: 'normal' });
   const note = h('textarea', { class: 'input', rows: '3', maxlength: '500' });
   const err = h('p', { class: 'form-error', role: 'alert' });
+  // Repeat (manager only): a fresh task each work day, or each week on one day.
+  const weekday = h('select', { class: 'input', 'aria-label': 'Day of the week' }, WEEKDAYS.map((d) => h('option', { value: d }, d)));
+  const weekdayField = field('On', weekday);
+  weekdayField.hidden = true;
+  const repeat = opts.repeat ? chips({ label: 'Repeat', options: REPEAT_OPTIONS, value: 'no', onChange: (v) => {
+    weekdayField.hidden = v !== 'week';
+    dueField.hidden = v !== 'no';
+  } }) : null;
   openSheet({
     title: 'Assign a task',
-    body: [field('Task', title), field('Assign to', who), project.el, newProject,
-      field('Due date (optional)', due), est.el, prio.el,
+    body: [field('Task', title), field('Assign to', who), pickCount, project.el, newProject,
+      repeat ? repeat.el : null, weekdayField, dueField, est.el, prio.el,
       field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.'), err],
     actions: [
       { label: 'Cancel' },
@@ -161,28 +272,42 @@ export function assignSheet(opts) {
         label: 'Assign', kind: 'primary', onClick: async () => {
           err.textContent = '';
           const t = title.value.trim();
+          const every = repeat ? repeat.get() : 'no';
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
-          if (!who.value) { err.textContent = 'Please choose who the task is for.'; return false; }
+          if (!picked.size) { err.textContent = 'Please tick who the task is for.'; return false; }
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
-          try {
-            const r = await api.enqueue(opts.action, {
-              title: t, assignee_id: who.value, project_id: project.get(), due_date: due.value,
-              estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim()
-            }, `Assign "${t}"`);
-            project.remember();
-            if (r.queued) toast('Saved on this device. It will be sent when you\'re back online.');
-            else { toast(`Assigned to ${r.task.assignee_name}.`); opts.onDone(r.task); }
-            return true;
-          } catch (e) {
-            err.textContent = e.message;
-            return false;
+          if (every !== 'no' && est.get() === null) { err.textContent = 'A repeating task needs an estimate.'; return false; }
+          const ids = opts.people.filter((p) => picked.has(p.id)).map((p) => p.id);
+          let ok = 0, queued = 0;
+          for (const id of ids) {
+            try {
+              if (every !== 'no') {
+                const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: est.get(),
+                  priority: prio.get(), every, weekday: weekday.value, note: note.value.trim() });
+                if (opts.onRepeat) opts.onRepeat(r.repeat);
+              } else {
+                const r = await api.enqueue(opts.action, {
+                  title: t, assignee_id: id, project_id: project.get(), due_date: due.value,
+                  estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim()
+                }, `Assign "${t}"`);
+                if (r.queued) queued++; else opts.onDone(r.task);
+              }
+              ok++;
+            } catch (e) {
+              err.textContent = ok ? `Assigned to ${ok} of ${ids.length}. Then: ${e.message}` : e.message;
+              return false;
+            }
           }
+          project.remember();
+          if (queued) toast('Saved on this device. It will be sent when you\'re back online.');
+          else if (every !== 'no') toast(ids.length > 1 ? `Repeating task added for ${ids.length} people.` : 'Repeating task added.');
+          else toast(ids.length > 1 ? `Assigned to ${ids.length} people.` : 'Assigned.');
+          return true;
         }
       }
     ]
   });
 }
-
 /**
  * Edit an open task. opts: { people, action, manager, onDone(task) }
  * The manager can reassign, change a locked estimate and add a note; an

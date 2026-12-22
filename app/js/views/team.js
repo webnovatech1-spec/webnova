@@ -11,6 +11,8 @@
  *    before that, last week's final score, marked "last week".
  *  - A table on wide screens; one card per person on phones.
  *  - Each name opens the person page (person.js).
+ *  - Manage people (#/team/manage, people.js): approve sign-ups, roles,
+ *    sign-in codes, deactivate and reactivate.
  * Shows the last-known list at once, then refreshes.
  */
 import * as api from '../api.js';
@@ -20,19 +22,31 @@ import { pageHeader } from './shell.js';
 import { fmtHours } from '../fmt.js';
 import { GRID } from './morning.js';
 import { renderPerson } from './person.js';
+import { renderPeople, PEOPLE_KEY } from './people.js';
 
 const LIST_KEY = 'cache:mgrTeam';
 
-export function renderTeam(container, app, personId) {
-  if (personId) return renderPerson(container, app, personId);
-  let data = store.get(LIST_KEY);
+export function renderTeam(container, app, arg) {
+  if (arg && arg !== 'manage') return renderPerson(container, app, arg);
+  // Two sections: this week's progress, and managing people (people.js).
+  const waiting = (store.get(PEOPLE_KEY)?.pending || []).length;
+  const nav = h('nav', { class: 'subnav', 'aria-label': 'Team sections' },
+    [['', 'This week', '#/team'], ['manage', waiting ? `Manage people (${waiting} waiting)` : 'Manage people', '#/team/manage']].map(([k, label, href]) => {
+      const on = (arg || '') === k;
+      return h('a', { href, class: 'chip' + (on ? ' chip-on' : ''), 'aria-current': on ? 'page' : null }, label);
+    }));
   const body = h('div', { class: 'stack' });
-  mount(container, pageHeader('Team', 'How everyone is doing this week. Open a name for their page.'), body);
+  if (arg === 'manage') {
+    mount(container, pageHeader('Team', 'Approve sign-ups and manage everyone\'s access and role.'), nav, body);
+    return renderPeople(body, app);
+  }
+  let data = store.get(LIST_KEY);
+  mount(container, pageHeader('Team', 'How everyone is doing this week. Open a name for their page.'), nav, body);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
     const people = data.people || [];
-    if (!people.length) { mount(body, card(null, empty('No active team members yet', 'Approve sign-ups in Settings.'))); return; }
+    if (!people.length) { mount(body, card(null, empty('No active team members yet', 'Approve sign-ups in Manage people.'))); return; }
     mount(body,
       card(null, h('div', { class: 'team-wrap' }, teamTable(people))),
       h('p', { class: 'small muted' },

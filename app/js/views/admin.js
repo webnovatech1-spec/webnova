@@ -1,10 +1,7 @@
 /*
- * admin.js — The rest of the manager's Settings (milestone 6). Each part is
+ * admin.js — The rest of the manager's Settings (milestone 6). Projects are
+ * managed in the Projects tab (tasks.js, projects.js). Each part is
  * its own section of Settings (#/settings/<section>):
- *  - projects: projects and clients: add, edit, archive, and a type (Client,
- *    Internal, Learning, Other), with an overview per project: hours this
- *    week and month, open, overdue and done tasks, and who is working on it.
- *    Archived projects stay on existing tasks but can't be chosen for new ones.
  *  - targets: targets per role, and per person (blank = follow the role).
  *  - scores: score weights per group, with a live total. Save stays
  *    disabled until a group totals exactly 100.
@@ -17,8 +14,7 @@
 import * as api from '../api.js';
 import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, chips, openSheet, field, confirmDialog } from '../ui.js';
-import { fmtDay, fmtMoney, fmtHours } from '../fmt.js';
-import { PROJECT_TYPES, typeLabel } from '../projects.js';
+import { fmtDay, fmtMoney } from '../fmt.js';
 
 const KEY = 'cache:mgrSettings';
 
@@ -28,8 +24,8 @@ export function renderAdmin(body, app, section) {
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
-    const parts = { projects: projectsSection, targets: targetsSection, scores: weightsSection, calendar: calendarSection, rules: rulesSection };
-    mount(body, (parts[section] || projectsSection)());
+    const parts = { targets: targetsSection, scores: weightsSection, calendar: calendarSection, rules: rulesSection };
+    mount(body, (parts[section] || targetsSection)());
   };
 
   const load = async () => {
@@ -53,62 +49,6 @@ export function renderAdmin(body, app, section) {
       if (err) err.textContent = e.message; else toast(e.message, 'error');
       return null;
     }
-  }
-
-  // ---- Projects and clients ----------------------------------------------------------------
-  // Each project shows its type and an overview: hours this week and this month,
-  // open and overdue tasks, tasks done this month, and who is working on it.
-  function projectsSection() {
-    const add = h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => projectSheet(null) }, icon('plus', 16), 'Add a project');
-    const list = data.projects || [];
-    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-    const overview = (p) => {
-      const s = p.stats || {};
-      const bits = [`${fmtHours(s.hours_week || 0)} this week`, `${fmtHours(s.hours_month || 0)} this month`, plural(s.open || 0, 'open task')];
-      if (s.overdue) bits.push(`${s.overdue} overdue`);
-      bits.push(`${s.done_month || 0} done this month`);
-      return [h('p', { class: 'small' + (s.overdue ? '' : ' muted') }, bits.join(' · ')),
-        (s.people || []).length ? h('p', { class: 'small muted' }, 'Working on it: ' + s.people.join(', ')) : null];
-    };
-    return card(null, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Projects and clients'), add),
-      h('p', { class: 'small muted' }, 'Time on Client projects counts as client hours. Archived projects stay on existing tasks but can\'t be chosen for new ones.'),
-      list.length ? h('ul', { class: 'people-list' }, list.map((p) => h('li', { class: 'person-row' + (p.archived ? ' person-inactive' : '') },
-        h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
-          h('p', { class: 'small muted' }, p.client || 'No client'), overview(p)),
-        h('div', { class: 'person-actions' },
-          h('span', { class: 'pill' + (p.type === 'client' ? ' pill-accent' : ' pill-muted') }, typeLabel(p.type)),
-          p.archived ? h('span', { class: 'pill pill-muted' }, 'Archived') : null,
-          h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => projectSheet(p) }, icon('edit', 16), 'Edit')))))
-        : h('p', { class: 'muted' }, 'No projects yet. Add your first one. Tip: also add one called "Internal" for work that isn\'t for a client.'));
-  }
-
-  function projectSheet(p) {
-    const name = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.name : '' });
-    const client = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.client : '' });
-    const type = chips({ label: 'Type', options: PROJECT_TYPES, value: p ? p.type : 'client' });
-    const archivedInput = h('input', { type: 'checkbox', class: 'switch-input', checked: !!(p && p.archived) });
-    const archived = p ? h('label', { class: 'switch inline-label' }, archivedInput, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Archived') : null;
-    const err = h('p', { class: 'form-error', role: 'alert' });
-    openSheet({
-      title: p ? `Edit "${p.name}"` : 'Add a project',
-      body: [field('Project name', name), field('Client (optional)', client), type.el,
-        h('p', { class: 'field-hint' }, 'Client: work for a client (counts as client hours). Internal: our own work. Learning: courses and practice. Other: anything else.'),
-        archived, err],
-      actions: [{ label: 'Cancel' }, {
-        label: 'Save', kind: 'primary', onClick: async () => {
-          if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return false; }
-          const r = await send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
-            type: type.get(), archived: p ? archivedInput.checked : false }, err);
-          if (!r) return false;
-          const i = data.projects.findIndex((x) => x.id === r.project.id);
-          if (i >= 0) data.projects[i] = { ...data.projects[i], ...r.project }; else data.projects.push(r.project);
-          data.projects.sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || a.name.localeCompare(b.name));
-          save(); draw();
-          toast(p ? 'Project saved.' : 'Project added.');
-          return true;
-        }
-      }]
-    });
   }
 
   // ---- Targets -------------------------------------------------------------------------------

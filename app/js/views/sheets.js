@@ -17,10 +17,10 @@
  * message in the form; offline changes are sent when the connection returns.
  */
 import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js';
-import { getDay, act, startBlock } from '../day.js';
+import { getDay, act, startBlock, loadDay } from '../day.js';
 import { serverNow, read } from '../api.js';
 import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
-import { projectPicker } from '../projects.js';
+import { projectPicker, WEEKDAYS, REPEAT_OPTIONS } from '../projects.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -223,12 +223,20 @@ export function addTaskSheet(app, prefill = {}) {
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
   const est = chips({ label: 'Estimate', options: PRESET_OPTIONS });
   const err = errorLine();
+  // Repeat: daily or weekly work (for example "Upwork bidding") made by itself on each of those days.
+  const dueField = field('Due date (optional)', due);
+  const weekday = h('select', { class: 'input', 'aria-label': 'Day of the week' }, WEEKDAYS.map((x) => h('option', { value: x }, x)));
+  const weekdayField = field('On', weekday);
+  weekdayField.hidden = true;
+  const repeat = chips({ label: 'Repeat', options: REPEAT_OPTIONS, value: 'no', onChange: (v) => { weekdayField.hidden = v !== 'week'; dueField.hidden = v !== 'no'; } });
   openSheet({
     title: 'Add task',
     body: [
       field('Task', title),
       project.el,
-      field('Due date (optional)', due),
+      repeat.el,
+      weekdayField,
+      dueField,
       est.el,
       err
     ],
@@ -241,6 +249,14 @@ export function addTaskSheet(app, prefill = {}) {
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
           if (est.get() === null) { err.textContent = 'Please choose an estimate.'; return false; }
+          if (repeat.get() !== 'no') {
+            const rr = await act('saveRepeat', { title: t, project_id: project.get(), estimate_h: est.get(), every: repeat.get(), weekday: weekday.value }, `Repeat "${t}"`);
+            if (!rr.ok) { err.textContent = rr.message; return false; }
+            project.remember();
+            loadDay();
+            toast(rr.queued ? 'Saved on this device. It will be sent when you\'re back online.' : 'Repeating task added. Today\'s one is in your plan if today is one of its days. Stop it any time in My tasks.');
+            return true;
+          }
           const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: est.get() }, `Add task "${t}"`);
           if (!r.ok) { err.textContent = r.message; return false; }
           project.remember();
