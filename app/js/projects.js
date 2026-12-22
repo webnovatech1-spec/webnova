@@ -9,15 +9,23 @@
  *    What was used is remembered on this device only (never sent anywhere).
  *  - quickProject(): "New project" inside the manager's Assign form: name,
  *    client and type, saved at once and chosen in the list.
+ *  - projectList() and projectSheet(): the manager's project overview and
+ *    the add/edit form, used in the Projects tab (tasks.js), with an optional
+ *    deadline and hours budget per project.
  */
-import { h, chips, field } from './ui.js';
+import { h, chips, field, icon, openSheet, toast } from './ui.js';
 import { store } from './store.js';
 import * as api from './api.js';
+import { fmtHours, fmtDay, dateKey } from './fmt.js';
 
 export const PROJECT_TYPES = [
   { key: 'client', label: 'Client' }, { key: 'internal', label: 'Internal' },
   { key: 'learning', label: 'Learning' }, { key: 'other', label: 'Other' }
 ];
+// Repeating tasks (Repeats.gs): how often, and on which day for "Every week".
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const REPEAT_OPTIONS = [{ key: 'no', label: 'No' }, { key: 'day', label: 'Every work day' }, { key: 'week', label: 'Every week' }];
+
 export const typeLabel = (k) => (PROJECT_TYPES.find((t) => t.key === k) || PROJECT_TYPES[3]).label;
 
 const LAST = 'lastProject', USE = 'projectUse';
@@ -98,4 +106,92 @@ export function quickProject(onAdded) {
     save.disabled = false;
   });
   return h('div', { class: 'stack-s' }, open, box);
+}
+
+/** Put a saved project into a list held in data.projects (replace or add), archived ones last. */
+export function mergeProject(data, p) {
+  data.projects = data.projects || [];
+  const i = data.projects.findIndex((x) => x.id === p.id);
+  if (i >= 0) data.projects[i] = { ...data.projects[i], ...p }; else data.projects.push(p);
+  data.projects.sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || a.name.localeCompare(b.name));
+}
+
+/**
+ * Deadline and hours budget: "28 of 40 h used · Due Fri 15 Jan, 9 days left",
+ * with a label when the budget is nearly used (90%) or over, or the deadline passed.
+ */
+function budgetLine(p, s) {
+  if (!p.budget_h && !p.due_date) return null;
+  const bits = [], pills = [];
+  if (p.budget_h) {
+    const used = s.hours_total || 0, pct = used / p.budget_h;
+    bits.push(`${fmtHours(used)} of ${fmtHours(p.budget_h)} used`);
+    if (pct > 1) pills.push(h('span', { class: 'pill pill-alert' }, 'Over budget'));
+    else if (pct >= 0.9) pills.push(h('span', { class: 'pill pill-warn' }, 'Budget nearly used'));
+  }
+  if (p.due_date) {
+    const days = Math.round((new Date(p.due_date + 'T12:00:00+05:00') - new Date(dateKey(api.serverNow()) + 'T12:00:00+05:00')) / 86400000);
+    bits.push(`Due ${fmtDay(p.due_date)}` + (days > 1 ? `, ${days} days left` : days === 1 ? ', 1 day left' : days === 0 ? ', today' : ''));
+    if (days < 0 && (s.open || 0) > 0) pills.push(h('span', { class: 'pill pill-alert' }, 'Past the deadline'));
+  }
+  return h('p', { class: 'small' }, bits.join(' · '), ...pills.map((x) => [' ', x]));
+}
+
+/**
+ * The manager's project list with an overview per project: type, hours this
+ * week and this month, open, overdue and done tasks, and who is working on it.
+ * opts: { onEdit(project), onOpen(project) (optional: "See tasks") }
+ */
+export function projectList(projects, opts) {
+  const list = projects || [];
+  if (!list.length) return h('p', { class: 'muted' }, 'No projects yet. Add your first one. Tip: also add one called "Internal" for work that isn\'t for a client.');
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const overview = (p) => {
+    const s = p.stats || {};
+    const bits = [`${fmtHours(s.hours_week || 0)} this week`, `${fmtHours(s.hours_month || 0)} this month`, plural(s.open || 0, 'open task')];
+    if (s.overdue) bits.push(`${s.overdue} overdue`);
+    bits.push(`${s.done_month || 0} done this month`);
+    return [h('p', { class: 'small' + (s.overdue ? '' : ' muted') }, bits.join(' · ')), budgetLine(p, s),
+      (s.people || []).length ? h('p', { class: 'small muted' }, 'Working on it: ' + s.people.join(', ')) : null];
+  };
+  return h('ul', { class: 'people-list' }, list.map((p) => h('li', { class: 'person-row' + (p.archived ? ' person-inactive' : '') },
+    h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
+      h('p', { class: 'small muted' }, p.client || 'No client'), overview(p)),
+    h('div', { class: 'person-actions' },
+      h('span', { class: 'pill' + (p.type === 'client' ? ' pill-accent' : ' pill-muted') }, typeLabel(p.type)),
+      p.archived ? h('span', { class: 'pill pill-muted' }, 'Archived') : null,
+      opts.onOpen ? h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => opts.onOpen(p) }, 'See tasks') : null,
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => opts.onEdit(p), 'aria-label': `Edit "${p.name}"` }, icon('edit', 16), 'Edit')))));
+}
+
+/** Add (p = null) or edit a project. onSaved(project) runs after the server saved it. Needs a connection. */
+export function projectSheet(p, onSaved) {
+  const name = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.name : '' });
+  const client = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.client : '' });
+  const type = chips({ label: 'Type', options: PROJECT_TYPES, value: p ? p.type : 'client' });
+  const due = h('input', { class: 'input', type: 'date', value: p && p.due_date ? p.due_date : '' });
+  const budget = h('input', { class: 'input', type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'For example 40', value: p && p.budget_h ? String(p.budget_h) : '' });
+  const archivedInput = h('input', { type: 'checkbox', class: 'switch-input', checked: !!(p && p.archived) });
+  const archived = p ? h('label', { class: 'switch inline-label' }, archivedInput, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Archived') : null;
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  openSheet({
+    title: p ? `Edit "${p.name}"` : 'Add a project',
+    body: [field('Project name', name), field('Client (optional)', client), type.el,
+      h('p', { class: 'field-hint' }, 'Client: work for a client (counts as client hours). Internal: our own work. Learning: courses and practice. Other: anything else.'),
+      field('Deadline (optional)', due), field('Hours budget (optional)', budget, 'All hours logged on the project count against it. You get a warning at 90%.'),
+      archived, err],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Save', kind: 'primary', onClick: async () => {
+        err.textContent = '';
+        if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return false; }
+        try {
+          const r = await api.send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
+            type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim() });
+          onSaved(r.project);
+          toast(p ? 'Project saved.' : 'Project added.');
+          return true;
+        } catch (e) { err.textContent = e.message; return false; }
+      }
+    }]
+  });
 }
