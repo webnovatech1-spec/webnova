@@ -175,10 +175,25 @@ export function renderMorning(container, app, onCounts) {
     });
 
     n.overload.forEach((a) => {
+      // Overloaded = more work planned than time in the day, or 2+ overdue tasks. Said in plain words, with a bar.
       const d = a.details || {};
+      const planned = Number(d.planned_h) || 0, avail = Number(d.available_h) || 0;
+      const tooMuch = planned > avail;
+      const max = Math.max(planned, avail, 0.1);
       rows.push(h('li', { class: 'need' },
-        h('div', { class: 'need-head' }, icon('alert', 18), h('p', null, personLink(a.user_id, a.name), ' is overloaded today')),
-        h('p', { class: 'need-detail' }, `${fmtHours(d.planned_h)} planned, ${fmtHours(d.available_h)} available` + (d.overdue ? `, ${d.overdue} overdue` : '') + '.'),
+        h('div', { class: 'need-head' }, icon('alert', 18), h('p', null, personLink(a.user_id, a.name),
+          tooMuch ? ' has more work than time today' : ' has tasks piling up')),
+        tooMuch ? h('div', { class: 'load-bars', 'aria-hidden': 'true' },
+          h('div', { class: 'load-row' }, h('span', { class: 'load-label' }, 'Work planned'),
+            h('span', { class: 'load-track' }, h('span', { class: 'load-fill load-over', style: { width: Math.round(planned / max * 100) + '%' } })),
+            h('span', { class: 'load-num' }, fmtHours(planned))),
+          h('div', { class: 'load-row' }, h('span', { class: 'load-label' }, 'Time in the day'),
+            h('span', { class: 'load-track' }, h('span', { class: 'load-fill', style: { width: Math.round(avail / max * 100) + '%' } })),
+            h('span', { class: 'load-num' }, fmtHours(avail)))) : null,
+        h('p', { class: 'need-detail' },
+          (tooMuch ? `${fmtHours(planned)} of work planned, but only ${fmtHours(avail)} of working time.` : '')
+          + (d.overdue ? `${tooMuch ? ' ' : ''}${d.overdue} ${d.overdue === 1 ? 'task is' : 'tasks are'} past the due date.` : '')),
+        h('p', { class: 'small muted' }, 'Agree what can wait, or move some tasks to someone else.'),
         h('div', { class: 'row-actions' },
           h('a', { class: 'btn btn-ghost btn-small', href: `#/tasks/${encodeURIComponent(a.user_id)}` }, 'Open their tasks'),
           seenBtn(n.overload, a, { alert_id: a.alert_id }))));
