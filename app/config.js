@@ -9,5 +9,5 @@
  */
 self.WEBNOVA_CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycbxeA2fkWF_a2KuFPRHyZznvYlOMa23DV6FLjTx7KlXaPLdGzkbqYIB4w_qLaYCLbGk/exec',
-  APP_VERSION: '1.8.2'
+  APP_VERSION: '1.8.3'
 };
