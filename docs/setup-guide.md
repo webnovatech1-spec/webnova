@@ -159,7 +159,7 @@ Running installTriggers again is safe: it replaces Web Nova's jobs and never add
 
 Before launch, you can fill the Sheet with demo people to try everything:
 1. In Apps Script, open **Demo.gs**, choose **seedDemoData** in the function menu, and click **Run**.
-2. To sign in as a demo member: Settings → People → **One-time code** next to their name. On the sign-in screen, choose **I already have a code** and use their email (for example `ayesha.khan@demo.invalid`).
+2. To sign in as a demo member: Team → Manage people → **One-time code** next to their name. On the sign-in screen, choose **I already have a code** and use their email (for example `ayesha.khan@demo.invalid`).
 3. Before inviting the real team, run **clearDemoData** the same way.
 
 ## Part F. Optional: AI suggestions (about a week after launch)

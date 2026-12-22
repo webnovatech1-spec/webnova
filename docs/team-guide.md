@@ -16,7 +16,7 @@ Getting in
 
 ## During the day
 - Tap a task in **Now working on** to start its timer. **Switch task**, **Break**, **Meeting** and **Learning** keep your day log for you. There's no timesheet to fill in.
-- The **+** button: add a task, add time you forgot, log an idea, give a shout-out, or **flag a blocker** (your manager sees it straight away).
+- The **+** button: add a task, add time you forgot, log an idea, give a shout-out, or **flag a blocker** (your manager sees it straight away). When you add a task, the project starts on the one you used last, and your most-used projects are one tap away. If a project is missing, ask your manager to add it.
 - Phone and laptop show the same timer. No signal? Keep going: changes are sent when you're back online.
 
 ## End of your shift (about 90 seconds)
@@ -38,3 +38,8 @@ After your last check-out of the week you'll see **Your week**, then the **weeke
 - **Your hours** (shift, break, working days) can only be changed by your manager: just ask.
 - **AI:** Some drafts and tips are created with Google's Gemini AI using anonymised data. AI never decides your score. Anything written by AI is labelled **AI suggestion**; edit it or tap **Dismiss**. You can turn the weekly tip off under **Me**.
 
+## My tasks
+
+The **My tasks** tab lists everything on your plate: **Overdue**, **Today**, **This week**, **Later**, and what you finished in the last 2 weeks (with your outcome line and the review). Once your day has started, tap **Start** on any task: it joins today's plan and the timer starts. A task without an estimate asks for one first.
+
+**Repeating work** (for example "Upwork bidding, 2 h" every day): in **+ → Add task**, choose **Repeat: Every work day** or **Every week**. A fresh task then appears in your plan by itself on each of those days. Stop it any time under **My tasks → Repeating tasks**.
