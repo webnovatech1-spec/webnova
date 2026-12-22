@@ -7,7 +7,9 @@
  *    Done, Cancelled). "Open their tasks" on the Morning board arrives here
  *    with the person already chosen (#/tasks/<person id>).
  *  - "Assign a task": task, assignee, project, due date, estimate, priority
- *    and an optional note. It appears in the person's Plan mode.
+ *    and an optional note. It appears in the person's Plan mode. The
+ *    project starts on the last one used; "+ New project" adds one on the
+ *    spot (manager only).
  *  - Edit on open tasks: reassign, due date, priority, estimate (also once
  *    it's locked), add a note to the assignee, or cancel the task.
  *  - Tasks whose assignee was deactivated are marked, so they can be
@@ -22,6 +24,7 @@ import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
+import { projectPicker, quickProject } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
 const PRESETS = [0.5, 1, 2, 4, 8];
@@ -139,8 +142,9 @@ export function assignSheet(opts) {
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off' });
   const who = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a person'),
     opts.people.map((p) => h('option', { value: p.id, selected: p.id === opts.assigneeId }, `${p.name} (${p.role_label})`)));
-  const project = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a project'),
-    (opts.projects || []).map((p) => h('option', { value: p.id }, p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name)));
+  const project = projectPicker(opts.projects, { hint: (opts.projects || []).length ? null : 'No projects yet.' });
+  // The manager can add a project right here (assigners can't).
+  const newProject = opts.action === 'mgrAssignTask' ? quickProject((p) => { project.add(p); toast(`Project "${p.name}" added.`); }) : null;
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });
   const est = chips({ label: 'Estimate (optional)', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })) });
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: 'normal' });
@@ -148,7 +152,7 @@ export function assignSheet(opts) {
   const err = h('p', { class: 'form-error', role: 'alert' });
   openSheet({
     title: 'Assign a task',
-    body: [field('Task', title), field('Assign to', who), field('Project', project, (opts.projects || []).length ? null : 'No projects yet.'),
+    body: [field('Task', title), field('Assign to', who), project.el, newProject,
       field('Due date (optional)', due), est.el, prio.el,
       field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.'), err],
     actions: [
@@ -159,12 +163,13 @@ export function assignSheet(opts) {
           const t = title.value.trim();
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
           if (!who.value) { err.textContent = 'Please choose who the task is for.'; return false; }
-          if (!project.value) { err.textContent = 'Please choose a project.'; return false; }
+          if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
           try {
             const r = await api.enqueue(opts.action, {
-              title: t, assignee_id: who.value, project_id: project.value, due_date: due.value,
+              title: t, assignee_id: who.value, project_id: project.get(), due_date: due.value,
               estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim()
             }, `Assign "${t}"`);
+            project.remember();
             if (r.queued) toast('Saved on this device. It will be sent when you\'re back online.');
             else { toast(`Assigned to ${r.task.assignee_name}.`); opts.onDone(r.task); }
             return true;

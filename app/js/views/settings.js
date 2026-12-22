@@ -4,7 +4,8 @@
  *  - Sign-ups waiting for approval, with their setup answers, a role
  *    picker, Approve and Reject.
  *  - People: change role, "Can assign tasks", one-time sign-in code, reset
- *    sessions, deactivate; each name opens their page in Team.
+ *    sessions, deactivate, reactivate (deactivated → active, not approved →
+ *    waiting again); each name opens their page in Team.
  *  - Email: today's send count against the daily quota.
  *  - Account: sign out.
  * Projects, Targets, Score weights, Holidays and launch, and Rules are in
@@ -186,6 +187,22 @@ export function renderSettings(container, app, section) {
       api.enqueue('mgrDeactivate', { user_id: p.id }, `Deactivate ${p.name}`).catch((e) => { toast(e.message, 'error'); load(); });
     });
 
+    // Undo a deactivation (Active again) or a rejection (back to waiting for approval).
+    const reactBtn = h('button', { type: 'button', class: 'btn btn-small btn-ghost' }, 'Reactivate');
+    reactBtn.addEventListener('click', async () => {
+      const wasRejected = p.status === 'rejected';
+      if (!await confirmDialog(`Reactivate ${p.name || p.email}?`, wasRejected
+        ? 'They can sign in again and finish setup. Then they appear under "Sign-ups waiting for approval" for you to approve.'
+        : 'They can sign in again straight away. All their earlier data is still there.', 'Reactivate')) return;
+      busy(reactBtn, async () => {
+        try {
+          await api.send('mgrReactivate', { user_id: p.id });
+          toast(wasRejected ? `${p.name || p.email} can sign in again.` : `${p.name || p.email} is active again.`);
+          load();
+        } catch (e) { toast(e.message, 'error'); }
+      });
+    });
+
     // "Can assign tasks": gives them an Assign tab (milestone 5).
     const assign = h('input', { type: 'checkbox', class: 'switch-input', checked: !!p.can_assign, disabled: !active });
     assign.addEventListener('change', () => {
@@ -205,7 +222,7 @@ export function renderSettings(container, app, section) {
       h('span', { class: 'pill' + (active ? '' : ' pill-muted') }, statusText),
       h('div', { class: 'person-actions' }, role,
         active ? h('label', { class: 'switch inline-label' }, assign, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Can assign tasks') : null,
-        active ? [codeBtn, resetBtn, deactBtn] : null));
+        active ? [codeBtn, resetBtn, deactBtn] : (p.status === 'deactivated' || p.status === 'rejected' ? reactBtn : null)));
   }
 
   // ---- Email and account ---------------------------------------------------------

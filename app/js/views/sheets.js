@@ -6,7 +6,8 @@
  *  - notesSheet: the private notes thread with the manager, with a send box
  *    (also used for "Ask for help" on a stuck task).
  *  - addTaskSheet: title, project, optional due date, estimate presets.
- *    The task goes into today's plan.
+ *    The task goes into today's plan. The project starts on the one used
+ *    last on this device, with the most-used ones as one-tap buttons.
  *  - blockSheet: add, edit or remove a time block, for today or the
  *    previous work day.
  *  - leaveSheet: plan leave for future working days, or cancel it.
@@ -19,6 +20,7 @@ import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js
 import { getDay, act, startBlock } from '../day.js';
 import { serverNow, read } from '../api.js';
 import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
+import { projectPicker } from '../projects.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -216,9 +218,8 @@ export function addTaskSheet(app, prefill = {}) {
   const d = needDay();
   if (!d) return;
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off', value: prefill.title || '' });
-  const project = h('select', { class: 'input' },
-    h('option', { value: '' }, 'Choose a project'),
-    (d.projects || []).map((p) => h('option', { value: p.id, selected: prefill.project_id === p.id }, p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name)));
+  // Starts on the last project used on this device; most-used projects are one tap away.
+  const project = projectPicker(d.projects, { preset: prefill.project_id, hint: (d.projects || []).length ? null : 'No projects yet. Ask your manager to add one.' });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
   const est = chips({ label: 'Estimate', options: PRESET_OPTIONS });
   const err = errorLine();
@@ -226,7 +227,7 @@ export function addTaskSheet(app, prefill = {}) {
     title: 'Add task',
     body: [
       field('Task', title),
-      field('Project', project, (d.projects || []).length ? null : 'No projects yet. Ask your manager to add one.'),
+      project.el,
       field('Due date (optional)', due),
       est.el,
       err
@@ -238,10 +239,11 @@ export function addTaskSheet(app, prefill = {}) {
           err.textContent = '';
           const t = title.value.trim();
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
-          if (!project.value) { err.textContent = 'Please choose a project.'; return false; }
+          if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
           if (est.get() === null) { err.textContent = 'Please choose an estimate.'; return false; }
-          const r = await act('addTask', { title: t, project_id: project.value, due_date: due.value, estimate_h: est.get() }, `Add task "${t}"`);
+          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: est.get() }, `Add task "${t}"`);
           if (!r.ok) { err.textContent = r.message; return false; }
+          project.remember();
           toast(savedText(r, 'Added to today\'s plan.'));
           return true;
         }
