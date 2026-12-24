@@ -12,6 +12,7 @@
  *   Manager:            #/board, #/tasks, #/review, #/team, #/settings
  */
 import * as api from './api.js';
+import { keepPushFresh } from './push.js';
 import { store } from './store.js';
 import { h, mount, icon, toast, confirmDialog, brandLogo } from './ui.js';
 import { renderSignIn } from './views/signin.js';
@@ -120,8 +121,13 @@ async function refreshBoot() {
     const d = await api.read('boot');
     app.options = d.options;
     store.set('options', d.options);
+    // Phone notifications (push.js): the public Firebase settings, and how many devices are on.
+    store.set('push', d.push || null);
+    store.set('pushDevices', d.push_devices || 0);
+    if (!d.push_devices) store.set('pushToken', null);
     app.setMe(d.me);
     render();
+    keepPushFresh();
   } catch (e) {
     if (e.code === 'OFFLINE') { if (!app.me) render(); return; }
     if (e.code !== 'AUTH_REQUIRED' && e.code !== 'UPDATE_REQUIRED') toast(e.message, 'error');

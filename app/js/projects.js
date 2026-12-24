@@ -28,6 +28,52 @@ export const REPEAT_OPTIONS = [{ key: 'no', label: 'No' }, { key: 'day', label: 
 
 export const typeLabel = (k) => (PROJECT_TYPES.find((t) => t.key === k) || PROJECT_TYPES[3]).label;
 
+/**
+ * whenControls({ repeat, value, onChange }) → { el: [elements], get() }
+ * The "when" part of a task form:
+ *  - Repeat (if repeat is true): No, Every work day, Every week. Every week
+ *    shows day buttons: tick one or more days (e.g. Tue, Wed and Fri).
+ *  - Time slot (optional): from / to, e.g. 2:00 pm to 4:00 pm. It shows in
+ *    the person's plan, and sets the estimate when none is chosen.
+ * value: { every, days, time_from, time_to } to start from (editing a repeat).
+ * onChange(every) lets a form hide its due date while repeating.
+ * get() → { every, days: ['Tue', ...], time_from, time_to, error }
+ */
+export function whenControls({ repeat = false, value = {}, onChange = null } = {}) {
+  const dayPick = chips({ label: 'On these days (tap one or more)', options: WEEKDAYS.map((d) => ({ key: d, label: d })), value: value.days || [], multi: true });
+  const dayField = dayPick.el;
+  const rep = repeat ? chips({ label: 'Repeat', options: REPEAT_OPTIONS, value: value.every || 'no', onChange: (v) => {
+    dayField.hidden = v !== 'week';
+    if (onChange) onChange(v);
+  } }) : null;
+  dayField.hidden = !rep || rep.get() !== 'week';
+  const from = h('input', { class: 'input', type: 'time', step: '900', value: value.time_from || '', 'aria-label': 'From' });
+  const to = h('input', { class: 'input', type: 'time', step: '900', value: value.time_to || '', 'aria-label': 'To' });
+  const clear = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => { from.value = ''; to.value = ''; } }, 'Clear');
+  const slot = field('Time slot (optional)', h('div', { class: 'slot-row' }, from, h('span', { class: 'muted' }, 'to'), to, clear),
+    'For example 2:00 pm to 4:00 pm. It shows in their plan, and sets the estimate if you don\'t choose one.');
+  return {
+    el: [rep ? rep.el : null, dayField, slot],
+    get() {
+      const every = rep ? rep.get() : 'no';
+      const picked = dayPick.get() || [];
+      const out = { every, days: WEEKDAYS.filter((d) => picked.includes(d)), time_from: from.value, time_to: to.value, error: '' };
+      if (every === 'week' && !out.days.length) out.error = 'Please tap at least one day of the week.';
+      else if ((out.time_from && !out.time_to) || (!out.time_from && out.time_to)) out.error = 'Please fill in both times of the slot, or clear it.';
+      else if (out.time_from && out.time_to <= out.time_from) out.error = 'The time slot must end after it starts.';
+      else if (out.time_from && (Number(out.time_from.slice(3)) % 15 || Number(out.time_to.slice(3)) % 15)) out.error = 'Please use times on the quarter hour (for example 2:00, 2:15, 2:30).';
+      return out;
+    }
+  };
+}
+
+/** "2:00 pm – 4:00 pm" from '14:00' and '16:00' ('' when there is no slot). */
+export function slotText(from, to) {
+  if (!from || !to) return '';
+  const f = (s) => { const [hh, mm] = s.split(':').map(Number); return `${hh % 12 || 12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'am' : 'pm'}`; };
+  return `${f(from)} – ${f(to)}`;
+}
+
 const LAST = 'lastProject', USE = 'projectUse';
 
 export const projectName = (p) => (p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name);
@@ -84,13 +130,16 @@ export function projectPicker(projects, { preset = '', hint = null } = {}) {
  * "New project" for the manager's Assign form. onAdded(project) runs after it is saved.
  * Saved straight away (it needs the server's answer), so it works only online.
  */
-export function quickProject(onAdded) {
+export function quickProject(onAdded, { member = false } = {}) {
   const name = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Project name' });
   const client = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Client (optional)' });
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: 'client' });
   const err = h('p', { class: 'form-error', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-small' }, 'Add project');
-  const box = h('div', { class: 'ai-box', hidden: true }, field('New project', name), client, type.el, err, h('div', { class: 'row-actions' }, save));
+  // A member's new project waits for approval; they can add tasks to it meanwhile (those wait too).
+  const box = h('div', { class: 'ai-box', hidden: true }, field('New project', name), client, type.el,
+    member ? h('p', { class: 'small muted' }, 'It waits for approval. You can add tasks to it now; they wait too.') : null,
+    err, h('div', { class: 'row-actions' }, save));
   const open = h('button', { type: 'button', class: 'btn-link small' }, '+ New project');
   open.addEventListener('click', () => { box.hidden = !box.hidden; open.textContent = box.hidden ? '+ New project' : 'Cancel new project'; if (!box.hidden) name.focus(); });
   save.addEventListener('click', async () => {
@@ -98,7 +147,7 @@ export function quickProject(onAdded) {
     if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return; }
     save.disabled = true;
     try {
-      const r = await api.send('mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get() });
+      const r = await api.send(member ? 'addProject' : 'mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get() });
       onAdded(r.project);
       name.value = ''; client.value = '';
       box.hidden = true; open.textContent = '+ New project';
@@ -155,7 +204,9 @@ export function projectList(projects, opts) {
       (s.people || []).length ? h('p', { class: 'small muted' }, 'Working on it: ' + s.people.join(', ')) : null];
   };
   return h('ul', { class: 'people-list' }, list.map((p) => h('li', { class: 'person-row' + (p.archived ? ' person-inactive' : '') },
-    h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
+    h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, p.demo ? h('span', { class: 'pill' }, 'Demo') : null,
+        p.pending ? h('span', { class: 'pill pill-warn' }, 'Waiting for approval') : null, p.declined ? h('span', { class: 'pill pill-muted' }, 'Declined') : null),
+      p.created_by_name ? h('p', { class: 'small muted' }, `Added by ${p.created_by_name}`) : null,
       h('p', { class: 'small muted' }, p.client || 'No client'), overview(p)),
     h('div', { class: 'person-actions' },
       h('span', { class: 'pill' + (p.type === 'client' ? ' pill-accent' : ' pill-muted') }, typeLabel(p.type)),
@@ -165,7 +216,14 @@ export function projectList(projects, opts) {
 }
 
 /** Add (p = null) or edit a project. onSaved(project) runs after the server saved it. Needs a connection. */
-export function projectSheet(p, onSaved) {
+export function projectSheet(p, onSaved, people = []) {
+  // People on this project see it in their list (team members see only their own projects).
+  const on = new Set((p && p.members) || []);
+  const pickPeople = people.length ? h('div', { class: 'pick-list', role: 'group', 'aria-label': 'People on this project' }, people.map((x) => {
+    const box = h('input', { type: 'checkbox', checked: on.has(x.id) });
+    box.addEventListener('change', () => { if (box.checked) on.add(x.id); else on.delete(x.id); });
+    return h('label', { class: 'pick' }, box, h('span', null, x.name, h('span', { class: 'small muted' }, ` ${x.role_label || ''}`)));
+  })) : null;
   const name = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.name : '' });
   const client = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.client : '' });
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: p ? p.type : 'client' });
@@ -179,6 +237,7 @@ export function projectSheet(p, onSaved) {
     body: [field('Project name', name), field('Client (optional)', client), type.el,
       h('p', { class: 'field-hint' }, 'Client: work for a client (counts as client hours). Internal: our own work. Learning: courses and practice. Other: anything else.'),
       field('Deadline (optional)', due), field('Hours budget (optional)', budget, 'All hours logged on the project count against it. You get a warning at 90%.'),
+      pickPeople ? field('People on this project', pickPeople, 'They see it when they add tasks. Anyone you assign a task in it sees it too.') : null,
       archived, err],
     actions: [{ label: 'Cancel' }, {
       label: 'Save', kind: 'primary', onClick: async () => {
@@ -186,7 +245,8 @@ export function projectSheet(p, onSaved) {
         if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return false; }
         try {
           const r = await api.send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
-            type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim() });
+            type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim(),
+            ...(pickPeople ? { members: [...on] } : {}) });
           onSaved(r.project);
           toast(p ? 'Project saved.' : 'Project added.');
           return true;

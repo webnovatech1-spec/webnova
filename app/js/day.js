@@ -72,14 +72,15 @@ export async function act(action, data, label, optimistic) {
  * Start the timer on a task, or a break, meeting or learning block. Shown at
  * once (also offline); the server then confirms it for every device.
  */
-export function startBlock(type, task) {
+export function startBlock(type, task, plannedMin) {
   if (type === 'task' && (task.estimate_h === null || task.estimate_h === undefined)) {
     toast(`Choose an estimate for "${task.title}" first (in Plan).`);
     return Promise.resolve({ ok: false });
   }
   const at = api.serverNow().toISOString();
   const label = type === 'task' ? `Start "${task.title}"` : `Start ${type}`;
-  return act('startBlock', { type, task_id: task ? task.id : '', at }, label, (d) => {
+  const planned = type === 'task' ? null : (plannedMin || null);
+  return act('startBlock', { type, task_id: task ? task.id : '', at, ...(planned ? { planned_min: planned } : {}) }, label, (d) => {
     if (!d.day || !d.day.checkin_at) return;
     if (d.current) {
       const cur = (d.log || []).find((b) => b.id === d.current.id);
@@ -98,7 +99,7 @@ export function startBlock(type, task) {
       if (p.status === 'open') p.status = 'in_progress';
     }
     const b = { id: 'local-' + api.newRequestId().slice(0, 10), work_date: d.work_date, start: at, end: '', type,
-      task_id: task ? task.id : '', task_title: task ? task.title : '', source: 'timer' };
+      task_id: task ? task.id : '', task_title: task ? task.title : '', source: 'timer', planned_min: planned, over_min: 0 };
     d.log = [...(d.log || []), b];
     d.current = b;
   });
@@ -117,7 +118,30 @@ setInterval(() => {
   document.querySelectorAll('[data-since]').forEach((el) => {
     el.textContent = fmtElapsed(now - new Date(el.dataset.since));
   });
+  // Timed breaks, meetings and learning: "12 min left", then "3 min over" (and one reminder).
+  document.querySelectorAll('[data-until]').forEach((el) => {
+    const left = Math.round((new Date(el.dataset.until) - now) / 60000);
+    const over = left < 0;
+    el.textContent = over ? `${-left} min over` : left === 0 ? 'Time is up' : `${left} min left`;
+    el.classList.toggle('over', over || left === 0);
+    if (left <= 0) timeUp(el.dataset.block, el.dataset.what);
+  });
 }, 1000);
+
+/** Remind once per block when its planned time is up: a message, a buzz, and a phone notification if allowed. */
+function timeUp(blockId, what) {
+  const key = 'wn:timeup:' + blockId;
+  if (!blockId || sessionStorage.getItem(key)) return;
+  sessionStorage.setItem(key, '1');
+  const text = `Your ${what || 'break'} time is up. Tap "Back to" your task when you're ready.`;
+  toast(text);
+  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* not supported */ }
+  try {
+    if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+      navigator.serviceWorker.ready.then((reg) => reg.showNotification('Web Nova', { body: text, tag: 'timeup-' + blockId, icon: 'icons/icon-192.png' }));
+    }
+  } catch (e) { /* not supported */ }
+}
 
 const onToday = () => {
   const me = store.get('me');
