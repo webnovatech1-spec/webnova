@@ -9,6 +9,10 @@
  *
  * API calls (Apps Script) are never cached here; the app keeps its own
  * last-known data in localStorage.
+ *
+ * Phone notifications (push.js, Notify.gs): the server sends a small data
+ * message (title, body, the app page to open) through Firebase; the push
+ * handler below shows it, and tapping it opens or focuses the app there.
  */
 importScripts('config.js');
 
@@ -37,8 +41,10 @@ const SHELL = [
   'js/views/weekend.js',
   'js/views/ai-settings.js',
   'js/projects.js',
+  'js/push.js',
   'js/views/people.js',
   'js/views/mytasks.js',
+  'js/views/approvals.js',
   'js/views/team.js',
   'js/views/progress.js',
   'js/views/board.js',
@@ -114,3 +120,39 @@ async function staleWhileRevalidate(req) {
   }).catch(() => hit);
   return hit || network;
 }
+
+// ---- Phone notifications ----------------------------------------------------------------
+
+self.addEventListener('push', (event) => {
+  let msg = {};
+  try {
+    const body = event.data ? event.data.json() : {};
+    msg = body.data || body; // Firebase wraps our fields in "data"
+  } catch (e) { msg = { title: 'Web Nova', body: event.data ? event.data.text() : '' }; }
+  const title = msg.title || 'Web Nova';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: msg.body || '',
+    tag: msg.tag || 'webnova',
+    renotify: true,
+    icon: 'icons/icon-192.png',
+    badge: 'icons/favicon-32.png',
+    data: { url: msg.url || '#/' }
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const hash = String((event.notification.data && event.notification.data.url) || '#/');
+  const target = new URL('./' + (hash.startsWith('#') ? hash : '#/'), self.registration.scope).href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (w.url.startsWith(self.registration.scope)) {
+        await w.focus();
+        try { await w.navigate(target); } catch (e) { /* the page keeps its place */ }
+        return;
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
+});
