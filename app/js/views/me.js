@@ -19,6 +19,7 @@ import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtDay } from '../fmt.js';
 import { notesSheet } from './sheets.js';
 import { STEP_FORMS } from './setup.js';
+import { pushCard } from '../push.js';
 
 const SHARE = { board: 'The team board', manager: 'Only my manager' };
 const FEEDBACK = { notes: 'Quick notes', one_on_one: '1:1s', both: 'Both' };
@@ -80,6 +81,7 @@ export function renderMe(app) {
         h('dt', null, 'Check-in'), h('dd', null, label(ro.checkin, r.checkin)),
         h('dt', null, 'Check-out'), h('dd', null, label(ro.checkout, r.checkout)),
         h('dt', null, 'Weekend review'), h('dd', null, label(ro.weekend, r.weekend)))),
+    pushCard('member'),
     card(null, head('Sharing and colour', 6),
       h('dl', { class: 'facts' },
         h('dt', null, 'My score'), h('dd', null, SHARE[u.share_score] || '—'),

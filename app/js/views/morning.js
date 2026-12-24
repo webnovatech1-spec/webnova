@@ -92,14 +92,19 @@ export function renderMorning(container, app, onCounts) {
     };
     const later = [f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).join(' · ');
     const diff = f.done_this_week - f.done_last_week;
+    // Problems (blocked, overloaded, overdue, ideas, reviews) only show when there is something; the rest always do.
+    const hrs = (n) => fmtHours(Number(n) || 0);
     return h('div', { class: 'figs' },
       tile('Checked in', `${f.checked_in} of ${f.due_now}`, later || null, f.checked_in < f.due_now, jump('board-grid')),
-      tile('Blocked', String(f.blocked), f.blocked ? 'open blockers' : null, f.blocked > 0, jump('board-needs')),
-      tile('Overloaded', String(f.overloaded), f.overloaded ? 'people today' : null, f.overloaded > 0, jump('board-needs')),
-      tile('Overdue tasks', String(f.overdue), null, f.overdue > 0, '#/projects/overdue'),
-      tile('New ideas', String(f.new_ideas), null, false, jump(data.ideas.length ? 'board-ideas' : 'board-needs')),
+      f.blocked ? tile('Blocked', String(f.blocked), f.blocked === 1 ? 'open blocker' : 'open blockers', true, jump('board-needs')) : null,
+      f.overloaded ? tile('Overloaded', String(f.overloaded), f.overloaded === 1 ? 'person today' : 'people today', true, jump('board-needs')) : null,
+      f.overdue ? tile('Overdue tasks', String(f.overdue), null, true, '#/projects/overdue') : null,
+      tile('Hours worked today', hrs(f.hours_today), f.working_now ? `${f.working_now} working now` : 'whole team, not breaks', false, jump('board-grid')),
+      tile('Client hours', hrs(f.client_hours_week), 'this week so far', false, '#/projects'),
       tile('Done this week', String(f.done_this_week),
-        diff === 0 ? 'same as last week so far' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than last week so far`, false, '#/projects/done'));
+        diff === 0 ? 'same as last week so far' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than last week so far`, false, '#/projects/done'),
+      data.review_count ? tile('Waiting for review', String(data.review_count), 'finished tasks', false, '#/review') : null,
+      f.new_ideas ? tile('New ideas', String(f.new_ideas), null, false, jump('board-ideas')) : null);
   }
 
   // ---- Last week in brief (Mondays) ----
@@ -125,17 +130,24 @@ export function renderMorning(container, app, onCounts) {
   function needsCard() {
     const allClear = () => h('section', { class: 'card all-clear', id: 'board-needs' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
       h('p', { class: 'muted' }, 'Nothing needs you right now.'));
-    if (data.all_clear && !data.pending) return allClear();
+    if (data.all_clear && !data.pending && !data.approvals) return allClear();
     const n = data.needs;
     const seenBtn = (list, item, payload) => h('button', { type: 'button', class: 'btn btn-ghost btn-small',
       onclick: () => act('mgrSeen', payload, 'Mark as seen', () => drop(list, item)) }, 'Seen');
     const personLink = (id, name) => h('a', { href: `#/team/${encodeURIComponent(id)}`, class: 'need-name' }, name);
     const rows = [];
 
+    // New projects and tasks from the team waiting for approval (Review tab).
+    if (data.approvals) {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('review', 18), h('p', null, `${data.approvals} new ${data.approvals === 1 ? 'project or task is' : 'projects and tasks are'} waiting for your approval`)),
+        h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-primary btn-small', href: '#/review' }, 'Review them'))));
+    }
+
     // Sign-ups waiting for approval (they can't use the app until approved).
     if (data.pending) {
       rows.push(h('li', { class: 'need' },
-        h('div', { class: 'need-head' }, icon('team', 18), h('p', null, `${data.pending} ${data.pending === 1 ? 'person is' : 'people are'} waiting for approval`)),
+        h('div', { class: 'need-head' }, icon('team', 18), h('p', null, `${data.pending} new ${data.pending === 1 ? 'sign-up is' : 'sign-ups are'} waiting to join the team`)),
         h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-primary btn-small', href: '#/team/manage' }, 'Review sign-ups'))));
     }
 
@@ -245,6 +257,16 @@ export function renderMorning(container, app, onCounts) {
         h('div', { class: 'need-head' }, icon('alert', 18), h('p', null, 'Email quota')),
         h('p', { class: 'need-detail' }, (a.details || {}).message || 'Most of today\'s email quota is used.'),
         h('div', { class: 'row-actions' }, seenBtn(n.quota, a, { alert_id: a.alert_id }))));
+    });
+
+    // A break, meeting or learning that ran more than 10 minutes over its planned length today.
+    const WHAT = { break: 'break', meeting: 'meeting', learning: 'learning', other: 'other work' };
+    (n.overrun || []).forEach((o) => {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('clock', 18), h('p', null, personLink(o.user_id, o.name),
+          o.running ? `'s ${WHAT[o.type] || o.type} is ${o.over_min} min over` : `'s ${WHAT[o.type] || o.type} ran ${o.over_min} min over`)),
+        h('p', { class: 'need-detail' }, `Planned ${o.planned_min} min, ${o.running ? 'running for' : 'took'} ${o.actual_min} min (from ${fmtTime(o.start)}).`),
+        h('div', { class: 'row-actions' }, seenBtn(n.overrun, o, { type: 'overrun', user_id: o.user_id, ref_id: o.block_id, work_date: o.work_date }))));
     });
 
     if (!rows.length) return allClear();

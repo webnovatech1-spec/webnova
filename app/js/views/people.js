@@ -206,6 +206,17 @@ export function renderPeople(body, app) {
         .catch((e) => { toast(e.message, 'error'); load(); });
     });
 
+    // "Deputy: can approve": approves members' new projects and tasks when you're away (Approvals tab).
+    const approve = h('input', { type: 'checkbox', class: 'switch-input', checked: !!p.can_approve, disabled: !active });
+    approve.addEventListener('change', () => {
+      const on = approve.checked;
+      p.can_approve = on; save();
+      api.enqueue('mgrSetCanApprove', { user_id: p.id, can_approve: on }, `Approve permission for ${p.name}`)
+        .then((r) => toast(r.queued ? 'Saved. It will be sent when you\'re back online.'
+          : on ? `Done. ${p.name} can now approve new projects and tasks (Approvals tab). Their own go to you.` : `Done. ${p.name} can no longer approve.`))
+        .catch((e) => { toast(e.message, 'error'); load(); });
+    });
+
     return h('li', { class: 'person-row' + (active ? '' : ' person-inactive') },
       h('div', { class: 'person-main' },
         h('p', { class: 'person-name' }, active ? h('a', { href: `#/team/${encodeURIComponent(p.id)}` }, p.name || p.email) : (p.name || p.email),
@@ -214,6 +225,7 @@ export function renderPeople(body, app) {
       h('span', { class: 'pill' + (active ? '' : ' pill-muted') }, statusText),
       h('div', { class: 'person-actions' }, role,
         active ? h('label', { class: 'switch inline-label' }, assign, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Can assign tasks') : null,
+        active ? h('label', { class: 'switch inline-label' }, approve, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Deputy: can approve') : null,
         active ? [codeBtn, resetBtn, deactBtn] : (p.status === 'deactivated' || p.status === 'rejected' ? reactBtn : null)));
   }
 

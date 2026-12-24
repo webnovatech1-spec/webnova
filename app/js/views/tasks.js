@@ -33,15 +33,15 @@ import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
-import { projectPicker, quickProject, projectList, projectSheet, mergeProject, WEEKDAYS, REPEAT_OPTIONS } from '../projects.js';
+import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
 const SETTINGS_KEY = 'cache:mgrSettings'; // shared with Settings (admin.js)
 const PRESETS = [0.5, 1, 2, 4, 8];
 const OPEN = ['open', 'in_progress', 'blocked'];
-export const STATUS = { open: 'Open', in_progress: 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' };
+export const STATUS = { pending: 'Waiting for approval', open: 'Open', in_progress: 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' };
 const FILTERS = [
-  { key: 'all', label: 'All' }, { key: 'open', label: 'Open' }, { key: 'overdue', label: 'Overdue' },
+  { key: 'all', label: 'All' }, { key: 'open', label: 'Open' }, { key: 'pending', label: 'Waiting approval' }, { key: 'overdue', label: 'Overdue' },
   { key: 'blocked', label: 'Blocked' }, { key: 'done', label: 'Done' }, { key: 'cancelled', label: 'Cancelled' }
 ];
 const PRIO_OPTIONS = [{ key: 'normal', label: 'Normal' }, { key: 'high', label: 'High' }, { key: 'urgent', label: 'Urgent' }];
@@ -93,12 +93,14 @@ export function renderTasks(container, app, where) {
   };
 
   // ---- The project list ----
+  const peopleList = () => (data && data.people) || (sdata && sdata.people) || [];
+
   function drawProjects() {
-    const add = h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => projectSheet(null, onSaved) }, icon('plus', 16), 'Add a project');
+    const add = h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => projectSheet(null, onSaved, peopleList()) }, icon('plus', 16), 'Add a project');
     mount(body, card(null,
       h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Projects'), add),
       h('p', { class: 'small muted' }, 'Hours, tasks and people per project. Time on Client projects counts as client hours. Open a project to see and manage its tasks.'),
-      sdata || data ? projectList(projectsOf(), { onEdit: (p) => projectSheet(p, onSaved), onOpen: (p) => { location.hash = `#/projects/${encodeURIComponent(p.id)}`; } })
+      sdata || data ? projectList(projectsOf(), { onEdit: (p) => projectSheet(p, onSaved, peopleList()), onOpen: (p) => { location.hash = `#/projects/${encodeURIComponent(p.id)}`; } })
         : h('p', { class: 'muted' }, 'Loading…')));
   }
 
@@ -108,7 +110,7 @@ export function renderTasks(container, app, where) {
     if (!p) { mount(body, card(null, empty('Project not found', 'It may have been removed.')), h('a', { class: 'btn btn-ghost btn-small', href: '#/projects' }, icon('back', 16), 'Projects')); return; }
     const head = card(null,
       h('a', { class: 'btn btn-ghost btn-small back-link', href: '#/projects' }, icon('back', 16), 'Projects'),
-      projectList([p], { onEdit: (x) => projectSheet(x, onSaved) }));
+      projectList([p], { onEdit: (x) => projectSheet(x, onSaved, peopleList()) }));
     drawTasks(p, head);
   }
 
@@ -153,7 +155,12 @@ export function renderTasks(container, app, where) {
       h('p', { class: 'small muted' }, 'A fresh task is made by itself on each day it repeats, straight into the person\'s plan.'),
       h('ul', { class: 'task-list' }, list.map((r) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
         h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title),
-          h('p', { class: 'task-meta' }, [r.assignee_name, r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`, r.mine ? 'Added by them' : ''].filter(Boolean).join(' · '))),
+          h('p', { class: 'task-meta' }, [r.assignee_name, r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`, r.mine ? 'Added by them' : ''].filter(Boolean).join(' · ')),
+          h('p', { class: 'small muted' }, r.next ? `Next: ${fmtDay(r.next)}` : 'No date in the next 4 weeks (check their working days).')),
+        h('div', { class: 'task-pills' },
+        h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => repeatSheet(r, {
+          projects: data.projects, action: 'mgrSaveRepeat',
+          onSaved: (nr) => { const i = data.repeats.findIndex((x) => x.id === r.id); if (i >= 0) data.repeats[i] = nr; save(); draw(); } }) }, icon('edit', 16), 'Edit'),
         h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: async () => {
           if (!await confirmDialog('Stop this repeating task?', `No new "${r.title}" tasks will be made. Tasks already made stay as they are.`, 'Stop repeating')) return;
           try {
@@ -161,7 +168,7 @@ export function renderTasks(container, app, where) {
             data.repeats = data.repeats.filter((x) => x.id !== r.id); save();
             toast('Stopped.');
           } catch (e) { toast(e.message, 'error'); }
-        } }, 'Stop'))))));
+        } }, 'Stop')))))));
   }
 
   function edit(t) {
@@ -211,6 +218,7 @@ export function taskRow(t, today, opts) {
   if (t.assignee_active === false) bits.push(h('span', { class: 'pill pill-warn' }, 'Assignee deactivated'));
   if (t.project_name) bits.push(t.project_name);
   if (t.due_date) bits.push(overdue ? h('span', { class: 'text-alert' }, icon('alert', 14), ` Overdue, was due ${fmtDay(t.due_date)}`) : `Due ${fmtDay(t.due_date)}`);
+  if (t.time_from) bits.push(slotText(t.time_from, t.time_to));
   if (t.estimate_h !== null && t.estimate_h !== undefined) bits.push(`Estimate ${fmtHours(t.estimate_h)}`);
   if (t.assigned_by_name && t.assigned_by_name !== 'You') bits.push(`From ${t.assigned_by_name}`);
   if (t.review_status === 'revisions' && OPEN.includes(t.status)) bits.push(h('span', { class: 'pill pill-warn' }, 'Revisions needed'));
@@ -222,7 +230,7 @@ export function taskRow(t, today, opts) {
         t.status === 'done' && t.outcome ? h('p', { class: 'outcome' }, t.outcome) : null),
       h('div', { class: 'task-pills' },
         t.priority === 'urgent' ? h('span', { class: 'pill pill-alert' }, 'Urgent') : t.priority === 'high' ? h('span', { class: 'pill pill-warn' }, 'High') : null,
-        h('span', { class: 'pill' + (t.status === 'blocked' ? ' pill-alert' : t.status === 'cancelled' ? ' pill-muted' : '') }, STATUS[t.status] || t.status),
+        h('span', { class: 'pill' + (t.status === 'blocked' ? ' pill-alert' : t.status === 'cancelled' ? ' pill-muted' : t.status === 'pending' ? ' pill-warn' : '') }, STATUS[t.status] || t.status),
         opts.onEdit ? h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: opts.onEdit, 'aria-label': `Edit "${t.title}"` }, icon('edit', 16), 'Edit') : null)));
 }
 
@@ -253,18 +261,12 @@ export function assignSheet(opts) {
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: 'normal' });
   const note = h('textarea', { class: 'input', rows: '3', maxlength: '500' });
   const err = h('p', { class: 'form-error', role: 'alert' });
-  // Repeat (manager only): a fresh task each work day, or each week on one day.
-  const weekday = h('select', { class: 'input', 'aria-label': 'Day of the week' }, WEEKDAYS.map((d) => h('option', { value: d }, d)));
-  const weekdayField = field('On', weekday);
-  weekdayField.hidden = true;
-  const repeat = opts.repeat ? chips({ label: 'Repeat', options: REPEAT_OPTIONS, value: 'no', onChange: (v) => {
-    weekdayField.hidden = v !== 'week';
-    dueField.hidden = v !== 'no';
-  } }) : null;
+  // Repeat (manager only): a fresh task each work day, or on chosen days each week; and an optional time slot.
+  const when = whenControls({ repeat: !!opts.repeat, onChange: (v) => { dueField.hidden = v !== 'no'; } });
   openSheet({
     title: 'Assign a task',
     body: [field('Task', title), field('Assign to', who), pickCount, project.el, newProject,
-      repeat ? repeat.el : null, weekdayField, dueField, est.el, prio.el,
+      ...when.el, dueField, est.el, prio.el,
       field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.'), err],
     actions: [
       { label: 'Cancel' },
@@ -272,23 +274,25 @@ export function assignSheet(opts) {
         label: 'Assign', kind: 'primary', onClick: async () => {
           err.textContent = '';
           const t = title.value.trim();
-          const every = repeat ? repeat.get() : 'no';
+          const w = when.get(), every = w.every;
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
           if (!picked.size) { err.textContent = 'Please tick who the task is for.'; return false; }
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
-          if (every !== 'no' && est.get() === null) { err.textContent = 'A repeating task needs an estimate.'; return false; }
+          if (w.error) { err.textContent = w.error; return false; }
+          if (every !== 'no' && est.get() === null && !w.time_from) { err.textContent = 'A repeating task needs an estimate or a time slot.'; return false; }
           const ids = opts.people.filter((p) => picked.has(p.id)).map((p) => p.id);
           let ok = 0, queued = 0;
           for (const id of ids) {
             try {
               if (every !== 'no') {
-                const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: est.get(),
-                  priority: prio.get(), every, weekday: weekday.value, note: note.value.trim() });
+                const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: est.get() === null ? '' : est.get(),
+                  priority: prio.get(), every, days: w.days, time_from: w.time_from, time_to: w.time_to, note: note.value.trim() });
                 if (opts.onRepeat) opts.onRepeat(r.repeat);
               } else {
                 const r = await api.enqueue(opts.action, {
                   title: t, assignee_id: id, project_id: project.get(), due_date: due.value,
-                  estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim()
+                  estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim(),
+                  time_from: w.time_from, time_to: w.time_to
                 }, `Assign "${t}"`);
                 if (r.queued) queued++; else opts.onDone(r.task);
               }
@@ -362,6 +366,44 @@ export function editSheet(t, opts) {
           return ok;
         }
       }
+    ]
+  });
+}
+
+/**
+ * Change a repeating task: title, project, how often and on which days, time
+ * slot, estimate and priority. It applies from the next task it makes.
+ * opts: { projects, action ('mgrSaveRepeat' or 'saveRepeat'), onSaved(repeat) }
+ */
+export function repeatSheet(r, opts) {
+  const title = h('input', { class: 'input', type: 'text', maxlength: '120', value: r.title });
+  const project = projectPicker(opts.projects, { preset: r.project_id });
+  const when = whenControls({ repeat: true, value: { every: r.every, days: r.days || [], time_from: r.time_from, time_to: r.time_to } });
+  const est = chips({ label: 'Estimate', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), value: PRESETS.includes(r.estimate_h) ? r.estimate_h : null });
+  const prio = opts.action === 'mgrSaveRepeat' ? chips({ label: 'Priority', options: PRIO_OPTIONS, value: r.priority || 'normal' }) : null;
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  openSheet({
+    title: 'Change repeating task',
+    body: [field('Task', title), project.el, ...when.el, est.el, prio ? prio.el : null,
+      h('p', { class: 'small muted' }, 'Changes apply from the next task it makes. Tasks already made stay as they are.'), err],
+    actions: [
+      { label: 'Cancel' },
+      { label: 'Save', kind: 'primary', onClick: async () => {
+        err.textContent = '';
+        const w = when.get();
+        if (!title.value.trim()) { err.textContent = 'Please write a short task title.'; return false; }
+        if (w.error) { err.textContent = w.error; return false; }
+        if (w.every === 'no') { err.textContent = 'To stop repeating, use Stop instead.'; return false; }
+        if (est.get() === null && !w.time_from) { err.textContent = 'Please choose an estimate or a time slot.'; return false; }
+        try {
+          const res = await api.send(opts.action, { edit: r.id, title: title.value.trim(), project_id: project.get(),
+            estimate_h: est.get() === null ? '' : est.get(), priority: prio ? prio.get() : 'normal',
+            every: w.every, days: w.days, time_from: w.time_from, time_to: w.time_to, note: r.note || '' });
+          opts.onSaved(res.repeat);
+          toast('Saved. It applies from the next one.');
+          return true;
+        } catch (e) { err.textContent = e.message; return false; }
+      } }
     ]
   });
 }

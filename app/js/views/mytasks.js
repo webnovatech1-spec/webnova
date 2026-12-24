@@ -17,6 +17,8 @@ import { fmtDay, fmtHours, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
 import { getDay, loadDay, act, dayEvents } from '../day.js';
 import { startTask } from './today.js';
+import { repeatSheet } from './tasks.js';
+import { slotText } from '../projects.js';
 
 const REVIEW = { approved: 'Approved', auto: 'Approved', revisions: 'Revisions needed', pending: 'Waiting for review' };
 
@@ -61,7 +63,8 @@ function sections(d) {
     }).then((r) => { if (r.ok) toast('Added to today\'s plan.'); }) }, icon('plus', 16), 'Add to today');
     const bits = [t.project_name];
     if (t.due_date) bits.push(t.overdue ? `Overdue, was due ${fmtDay(t.due_date)}` : `Due ${fmtDay(t.due_date)}`);
-    if (t.estimate_h !== null && t.estimate_h !== undefined) bits.push(`Estimate ${fmtHours(t.estimate_h)}`);
+    if (t.time_from) bits.push(slotText(t.time_from, t.time_to));
+  if (t.estimate_h !== null && t.estimate_h !== undefined) bits.push(`Estimate ${fmtHours(t.estimate_h)}`);
     if (t.assigned_by_name) bits.push(`From ${t.assigned_by_name}`);
     if (t.repeat) bits.push('Repeats');
     return h('li', { class: 'task' }, h('div', { class: 'task-row' },
@@ -77,6 +80,27 @@ function sections(d) {
     ? card(`${title} (${list.length})`, hint ? h('p', { class: 'small muted' }, hint) : null, h('ul', { class: 'task-list' }, list.map(row)))
     : null);
 
+  // Waiting for approval (new tasks and repeats they added), and lately declined ones with the reason.
+  const waiting = (d.pending || []).filter((t) => t.status === 'pending');
+  const declined = (d.pending || []).filter((t) => t.status === 'cancelled');
+  const waitRows = [
+    ...waiting.map((t) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
+      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
+        h('p', { class: 'task-meta' }, [t.project_name, t.due_date ? `Due ${fmtDay(t.due_date)}` : '', t.time_from ? slotText(t.time_from, t.time_to) : '',
+          t.estimate_h !== null ? `Estimate ${fmtHours(t.estimate_h)}` : ''].filter(Boolean).join(' · '))),
+      h('div', { class: 'task-pills' }, h('span', { class: 'pill pill-warn' }, 'Waiting for approval'))))),
+    ...(d.repeats_pending || []).map((r) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
+      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title), h('p', { class: 'task-meta' }, [r.project_name, r.label].join(' · '))),
+      h('div', { class: 'task-pills' }, h('span', { class: 'pill pill-warn' }, 'Repeat waiting for approval'))))),
+    ...declined.map((t) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
+      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title), h('p', { class: 'task-meta' }, t.project_name || ''),
+        t.decline_reason ? h('p', { class: 'outcome' }, `Reason: ${t.decline_reason}`) : null),
+      h('div', { class: 'task-pills' }, h('span', { class: 'pill pill-muted' }, 'Not approved')))))
+  ];
+  const waitCard = waitRows.length ? card(`Waiting for approval (${waiting.length + (d.repeats_pending || []).length})`,
+    h('p', { class: 'small muted' }, 'New tasks you add wait for your manager (or their deputy) to approve them. Then they show up to plan and start.'),
+    h('ul', { class: 'task-list' }, waitRows)) : null;
+
   const done = d.done_recent || [];
   const doneCard = card('Done in the last 2 weeks', done.length
     ? h('ul', { class: 'task-list' }, done.map((t) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
@@ -91,21 +115,26 @@ function sections(d) {
     h('p', { class: 'small muted' }, 'A fresh one is added to your plan by itself on each of its days.'),
     h('ul', { class: 'task-list' }, reps.map((r) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title),
-        h('p', { class: 'task-meta' }, [r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`, r.mine ? '' : 'Set by your manager'].filter(Boolean).join(' · '))),
-      r.mine ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: async () => {
-        if (!await confirmDialog('Stop this repeating task?', `No new "${r.title}" tasks will be added. Ones already made stay.`, 'Stop repeating')) return;
-        const res = await act('saveRepeat', { stop: r.id }, `Stop repeating "${r.title}"`, (dd) => { dd.repeats = (dd.repeats || []).filter((x) => x.id !== r.id); });
-        if (res.ok) toast('Stopped.');
-      } }, 'Stop') : null))))) : null;
+        h('p', { class: 'task-meta' }, [r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`, r.mine ? '' : 'Set by your manager'].filter(Boolean).join(' · ')),
+        h('p', { class: 'small muted' }, r.next ? `Next: ${fmtDay(r.next)}` : 'Not on any of your working days in the next 4 weeks.')),
+      r.mine ? h('div', { class: 'task-pills' },
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: () => repeatSheet(r, {
+          projects: d.projects || [], action: 'saveRepeat', onSaved: () => loadDay() }) }, icon('edit', 16), 'Edit'),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: async () => {
+          if (!await confirmDialog('Stop this repeating task?', `No new "${r.title}" tasks will be added. Ones already made stay.`, 'Stop repeating')) return;
+          const res = await act('saveRepeat', { stop: r.id }, `Stop repeating "${r.title}"`, (dd) => { dd.repeats = (dd.repeats || []).filter((x) => x.id !== r.id); });
+          if (res.ok) toast('Stopped.');
+        } }, 'Stop')) : null))))) : null;
 
   const nothingOpen = !overdue.length && !todayList.length && !week.length && !later.length;
   return [
+    waitCard,
     group('Overdue', overdue, 'Past their due date. Start these first, or tell your manager if something is in the way.'),
     group('Today', todayList),
     group('This week', week),
+    repCard,
     group('Later', later),
     nothingOpen ? card(null, empty('Nothing open', 'New tasks from your manager appear here and in Today.')) : null,
-    repCard,
     doneCard
   ];
 }

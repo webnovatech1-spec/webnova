@@ -30,6 +30,7 @@ import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, fmtMoney, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
+import { slotText } from '../projects.js';
 import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock } from '../day.js';
 import { addTaskSheet, blockSheet, leaveSheet, switchSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
 import { wrapMode, confirmCard } from './wrapup.js';
@@ -195,6 +196,7 @@ function taskMeta(t, withLogged) {
   const bits = [];
   if (t.project_name) bits.push(t.project_name);
   if (t.due_date) bits.push(t.overdue ? h('span', { class: 'text-alert' }, icon('alert', 14), ` Overdue, was due ${fmtDay(t.due_date)}`) : `Due ${fmtDay(t.due_date)}`);
+  if (t.time_from) bits.push(h('span', { class: 'pill pill-accent' }, icon('clock', 14), ' ', slotText(t.time_from, t.time_to)));
   if (t.status === 'blocked') bits.push(h('span', { class: 'pill pill-alert' }, 'Blocked'));
   if (t.review_status === 'revisions' && t.status !== 'done') bits.push(h('span', { class: 'pill pill-warn' }, 'Revisions needed'));
   if (t.priority === 'urgent') bits.push(h('span', { class: 'pill pill-alert' }, 'Urgent'));
@@ -204,6 +206,7 @@ function taskMeta(t, withLogged) {
   if (t.assigned_by_name) bits.push(`From ${t.assigned_by_name}`);
   if (t.carryover_count) bits.push(`Carried over ${t.carryover_count} day${t.carryover_count === 1 ? '' : 's'}`);
   if (withLogged && t.logged_today_min) bits.push(`${fmtMin(t.logged_today_min)} today`);
+  if (t.left_h && t.status !== 'done') bits.push(`About ${fmtMin(t.left_h * 60)} left`);
   const out = [];
   bits.forEach((b, i) => { if (i) out.push(' · '); out.push(b); });
   return h('p', { class: 'task-meta' }, out);
@@ -286,15 +289,19 @@ function draftItem(t, d) {
   sel.addEventListener('change', () => {
     if (!sel.value) return;
     const p = (d.projects || []).find((x) => x.id === sel.value);
+    // With a project it goes for approval, and shows under My tasks → Waiting for approval.
     act('planChange', { op: 'project', task_id: t.id, project_id: sel.value }, `Project for "${t.title}"`, (dd) => {
       const x = (dd.open_tasks || []).find((y) => y.id === t.id);
-      if (x) { x.project_id = sel.value; x.project_name = p ? p.name : ''; x.draft = false; }
-    });
+      if (x) {
+        dd.open_tasks = dd.open_tasks.filter((y) => y.id !== t.id);
+        dd.pending = [...(dd.pending || []), { ...x, project_id: sel.value, project_name: p ? p.name : '', draft: false, status: 'pending' }];
+      }
+    }).then((r) => { if (r.ok && !r.queued) toast('Sent for approval. It shows in My tasks until it is approved.'); });
   });
   return h('li', { class: 'task task-draft' },
     h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
-        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project to plan it.'),
+        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project to send it for approval.'),
         t.ai_estimate ? h('p', { class: 'task-meta' }, aiHint(t)) : null)),
     h('div', { class: 'row-actions' }, sel,
       h('button', {
@@ -485,7 +492,7 @@ function nowCard(d, app) {
   const all = [...(d.plan || []), ...(d.open_tasks || [])].filter((t) => !t.draft);
   const resume = d.resume_task_id ? all.find((t) => t.id === d.resume_task_id) : null;
   const quick = ['break', 'meeting', 'learning'].filter((t) => !cur || cur.type !== t).map((t) => h('button', {
-    type: 'button', class: 'btn btn-ghost', 'data-key': 'q-' + t, onclick: () => startBlock(t)
+    type: 'button', class: 'btn btn-ghost', 'data-key': 'q-' + t, onclick: () => lengthSheet(t)
   }, icon(TYPE_ICON[t], 18), TYPE_LABEL[t]));
 
   if (!cur) {
@@ -508,6 +515,10 @@ function nowCard(d, app) {
     h('h2', { class: 'now-title' }, title),
     h('p', { class: 'now-timer', 'data-since': cur.start, role: 'timer' }, fmtElapsed(serverNow() - new Date(cur.start))),
     h('p', { class: 'muted small' }, `Since ${fmtTime(cur.start)}${cur.id.startsWith('local-') ? ' · saving…' : ''}`),
+    // A break, meeting or learning block counts down to its planned length, then shows the minutes over.
+    cur.planned_min ? h('p', { class: 'now-left' },
+      h('span', null, `Planned ${fmtMin(cur.planned_min)} · `),
+      h('strong', { 'data-until': new Date(new Date(cur.start).getTime() + cur.planned_min * 60000).toISOString(), 'data-block': cur.id, 'data-what': TYPE_LABEL[cur.type].toLowerCase() }, '')) : null,
     cur.type !== 'task' && resume
       ? h('button', { type: 'button', class: 'btn btn-accent btn-block', 'data-key': 'resume', onclick: () => startBlock('task', resume) }, icon('play', 18), `Back to ${resume.title}`)
       : null,
@@ -549,7 +560,8 @@ function dayLogBody(blocks, workDate, overtime, app) {
       },
       h('span', { class: 'log-time' }, `${fmtTime(b.start)} – ${b.end ? fmtTime(b.end) : 'now'}`),
       h('span', { class: 'log-what' }, icon(TYPE_ICON[b.type], 16), h('span', null, b.type === 'task' ? (b.task_title || 'Task') : TYPE_LABEL[b.type]),
-        b.source === 'auto_closed' ? h('span', { class: 'pill pill-warn' }, 'Stopped at shift end') : null),
+        b.source === 'auto_closed' ? h('span', { class: 'pill pill-warn' }, 'Stopped at shift end') : null,
+        b.end && b.over_min > 0 ? h('span', { class: 'pill pill-warn' }, `${fmtMin(b.over_min)} over (planned ${fmtMin(b.planned_min)})`) : null),
       h('span', { class: 'log-dur' }, fmtMin(blockMinutes(b, now)))))))
       : h('p', { class: 'muted' }, 'No time yet. Start a task and the log fills in by itself.'),
     h('div', { class: 'row-actions' },
@@ -613,4 +625,29 @@ function dayDone(d) {
     done.length ? h('ul', { class: 'plain-list' }, done.map((t) => h('li', null, icon('check', 16), ' ', t.title))) : null,
     d.day.learned ? h('p', { class: 'small' }, h('strong', null, 'You learned: '), d.day.learned) : null,
     h('p', { class: 'small muted' }, 'Nothing more to do today. See you next shift.'));
+}
+
+// ---- How long: asked when a break, meeting or learning starts ----
+const LENGTHS = { break: [10, 15, 30, 45, 60], meeting: [15, 30, 45, 60, 90], learning: [15, 30, 60, 90, 120] };
+const LENGTH_HINT = {
+  break: 'You get a reminder when it is up. Time over is noted in your day log.',
+  meeting: 'You get a reminder at the end. If it runs longer, the extra time is noted.',
+  learning: 'You get a reminder at the end. If it runs longer, the extra time is noted.'
+};
+
+/** Ask how long, then start the block with that planned length. */
+function lengthSheet(type) {
+  const d = getDay();
+  // A break starts on what is left of today's break, when that is one of the choices.
+  const used = (d && d.log || []).filter((b) => b.type === 'break').reduce((s, b) => s + blockMinutes(b, serverNow()), 0);
+  const me = store.get('me') || {};
+  const leftBreak = me.break_minutes ? Math.max(0, Number(me.break_minutes) - Math.round(used)) : 0;
+  const options = LENGTHS[type] || [15, 30, 60];
+  const start = type === 'break' && options.includes(leftBreak) ? leftBreak : options[1];
+  const pick = chips({ label: 'How long?', options: options.map((m) => ({ key: m, label: fmtMin(m) })), value: start });
+  openSheet({
+    title: `Start ${TYPE_LABEL[type].toLowerCase()}`,
+    body: [pick.el, h('p', { class: 'small muted' }, LENGTH_HINT[type] || '')],
+    actions: [{ label: 'Cancel' }, { label: 'Start', kind: 'primary', onClick: () => { startBlock(type, null, pick.get()); return true; } }]
+  });
 }

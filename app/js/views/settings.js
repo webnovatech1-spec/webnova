@@ -2,8 +2,8 @@
  * settings.js — Manager Settings. A row of section links at the top:
  *  - Targets, Score weights, Holidays and launch, and Rules (admin.js);
  *  - AI (ai-settings.js, optional);
- *  - Email and account (this file): today's email count against the daily
- *    quota, and sign out.
+ *  - Notifications and account (this file): phone notifications for this
+ *    device (push.js), today's email count against the daily quota, and sign out.
  * People moved to Team (#/team/manage, people.js) and Projects to the
  * Projects tab; their old Settings addresses still lead there.
  */
@@ -14,11 +14,12 @@ import { pageHeader } from './shell.js';
 import { renderAdmin } from './admin.js';
 import { renderAiSettings } from './ai-settings.js';
 import { PEOPLE_KEY } from './people.js';
+import { pushCard } from '../push.js';
 
 // Settings sections (#/settings/<key>).
 const SECTIONS = [
   { key: 'targets', label: 'Targets' }, { key: 'scores', label: 'Score weights' }, { key: 'calendar', label: 'Holidays and launch' },
-  { key: 'rules', label: 'Rules' }, { key: 'ai', label: 'AI' }, { key: 'account', label: 'Email and account' }
+  { key: 'rules', label: 'Rules' }, { key: 'ai', label: 'AI' }, { key: 'account', label: 'Notifications and account' }
 ];
 
 export function renderSettings(container, app, section) {
@@ -32,14 +33,14 @@ export function renderSettings(container, app, section) {
 
   // Email and account. The email count comes with the people list.
   let data = store.get(PEOPLE_KEY);
-  const draw = () => mount(body, data ? emailSection() : card('Email', h('p', { class: 'muted' }, 'Loading…')), accountSection());
+  const draw = () => mount(body, pushCard('manager'), data ? emailSection() : card('Email', h('p', { class: 'muted' }, 'Loading…')), accountSection());
   const load = async () => {
     try {
       data = await api.read('mgrPeople');
       store.set(PEOPLE_KEY, data);
       draw();
     } catch (e) {
-      if (!data) mount(body, card(null, empty('Couldn\'t load', e.message)), accountSection());
+      if (!data) mount(body, pushCard('manager'), card(null, empty('Couldn\'t load', e.message)), accountSection());
       else if (e.code !== 'OFFLINE') toast(e.message, 'error');
     }
   };

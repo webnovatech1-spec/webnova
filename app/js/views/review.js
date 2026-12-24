@@ -17,6 +17,7 @@ import * as api from '../api.js';
 import { store } from '../store.js';
 import { h, mount, card, empty, toast, chips } from '../ui.js';
 import { pageHeader } from './shell.js';
+import { approvalsCard } from './approvals.js';
 import { fmtDay, fmtHours } from '../fmt.js';
 
 const KEY = 'cache:mgrReviews';
@@ -27,7 +28,8 @@ export function renderReview(container, app, onCounts) {
   let data = store.get(KEY);
   let showAll = false;
   const body = h('div', { class: 'stack' });
-  mount(container, pageHeader('Review queue', 'One tap per task. Anything not reviewed within 48 hours is approved automatically.'), body);
+  // New projects and tasks from the team wait for approval at the top (approvals.js).
+  mount(container, pageHeader('Review queue', 'One tap per task. Anything not reviewed within 48 hours is approved automatically.'), approvalsCard(), body);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }

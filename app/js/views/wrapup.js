@@ -2,8 +2,11 @@
  * wrapup.js — Wrap-up mode: the check-out, as swipe cards.
  *
  *  1. Tasks: Done / In progress / Blocked for each task in today's plan.
- *     Hours are pre-filled from the timer. Done needs a one-line outcome
- *     (up to 140 characters); Blocked needs a reason and a line of detail.
+ *     If the timer ran, its hours are shown with a "Fix" link. If not, a
+ *     quick "How long did you work on this?" (None / 30 min / 1 h ...;
+ *     needed for Done). In progress asks "How much is left?" (optional),
+ *     which sets tomorrow's hours for the task. Done needs a one-line
+ *     outcome (up to 140 characters); Blocked needs a reason and a line.
  *  2. One question: what you learned today, plus (on alternate days) the
  *     break question or "Anything exciting to mention?". All optional.
  *  3. Numbers (BD roles only): steppers that start at 0, with yesterday's
@@ -97,6 +100,53 @@ function labelled(text, control) {
   return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, text), control);
 }
 
+/** − hours + (quarter hours). */
+function hoursStepper(t, x, save, rerender) {
+  return h('div', { class: 'hours-adjust' },
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Less time on ${t.title}`, onclick: () => { x.hours = Math.max(0, x.hours - 0.25); x.asked = true; save(); rerender(); } }, '−'),
+    h('span', { class: 'hours-value', 'aria-live': 'polite' }, fmtHours(x.hours)),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': `More time on ${t.title}`, onclick: () => { x.hours = Math.min(16, x.hours + 0.25); x.asked = true; save(); rerender(); } }, '+'));
+}
+
+/**
+ * Hours on the task. The timer ran: its hours are shown as they are, with a
+ * "Fix" link for when it was left running or forgotten. It didn't: a quick
+ * "How long did you work on this?" with one-tap choices.
+ */
+const QUICK_HOURS = [{ key: 0, label: 'None' }, { key: 0.5, label: '30 min' }, { key: 1, label: '1 h' }, { key: 2, label: '2 h' }, { key: 3, label: '3 h' }, { key: 4, label: '4 h' }, { key: 'other', label: 'Other' }];
+function hoursPart(t, x, save, rerender, keyPrefix) {
+  const when = keyPrefix === 'c' ? 'that day' : 'today';
+  if (x.prefill > 0) {
+    if (!x.fixing) {
+      return h('div', { class: 'hours-line' },
+        h('span', { class: 'small' }, `Timer ${when}: `, h('strong', null, fmtHours(x.hours))),
+        h('button', { type: 'button', class: 'link-btn small', 'data-key': `${keyPrefix}fix-${t.id}`, onclick: () => { x.fixing = true; save(); rerender(); } }, 'Fix'));
+    }
+    return h('div', { class: 'hours-line' },
+      h('span', { class: 'small' }, `Hours ${when}`), hoursStepper(t, x, save, rerender),
+      h('span', { class: 'muted small' }, `Timer: ${fmtHours(x.prefill)}`));
+  }
+  const quick = QUICK_HOURS.some((o) => o.key === x.hours) && !x.other;
+  const value = !x.asked ? null : quick ? x.hours : 'other';
+  return h('div', { class: 'field' },
+    h('p', { class: 'field-label' }, `How long did you work on this ${when}?`),
+    seg(QUICK_HOURS, value, (k) => {
+      x.asked = true;
+      if (k === 'other') { x.other = true; if (!x.hours) x.hours = 0.25; } else { x.other = false; x.hours = k; }
+      save(); rerender();
+    }, `Hours on ${t.title}`, `${keyPrefix}hrs-${t.id}`),
+    value === 'other' ? hoursStepper(t, x, save, rerender) : null);
+}
+
+/** In progress: "How much is left?" (optional). It sets tomorrow's hours for the task. */
+const LEFT_CHOICES = [{ key: 0.5, label: '30 min' }, { key: 1, label: '1 h' }, { key: 2, label: '2 h' }, { key: 4, label: '4 h' }, { key: 8, label: 'A day' }, { key: 16, label: '2 days' }];
+function leftPart(t, x, save, rerender, keyPrefix) {
+  return h('div', { class: 'field' },
+    h('p', { class: 'field-label' }, 'How much is left? ', h('span', { class: 'muted small' }, '(optional)')),
+    seg(LEFT_CHOICES, x.left || null, (k) => { x.left = x.left === k ? null : k; save(); rerender(); }, `Time left on ${t.title}`, `${keyPrefix}left-${t.id}`),
+    t.estimate_h ? h('p', { class: 'field-hint' }, `First estimate: ${fmtHours(t.estimate_h)}. Your answer plans tomorrow's time for it.`) : null);
+}
+
 /** The Tasks card body (shared with confirmCard). rerender: draw again after a choice. */
 function tasksBody(tasks, draft, save, rerender, reasons, keyPrefix) {
   if (!tasks.length) return h('p', { class: 'muted' }, 'Nothing was planned. That\'s fine. Go on to the next card.');
@@ -107,12 +157,8 @@ function tasksBody(tasks, draft, save, rerender, reasons, keyPrefix) {
       h('p', { class: 'task-title' }, t.title),
       t.project_name ? h('p', { class: 'task-meta' }, t.project_name) : null,
       seg(RESULTS, x.result, pick('result'), `Status of ${t.title}`, `${keyPrefix}res-${t.id}`),
-      h('div', { class: 'hours-adjust' },
-        h('span', { class: 'small' }, keyPrefix === 'c' ? 'Hours that day' : 'Hours today'),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Less time on ${t.title}`, onclick: () => { x.hours = Math.max(0, x.hours - 0.25); save(); rerender(); } }, '−'),
-        h('span', { class: 'hours-value', 'aria-live': 'polite' }, fmtHours(x.hours)),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': `More time on ${t.title}`, onclick: () => { x.hours = Math.min(16, x.hours + 0.25); save(); rerender(); } }, '+'),
-        x.hours !== x.prefill ? h('span', { class: 'muted small' }, `Timer: ${fmtHours(x.prefill)}`) : null),
+      hoursPart(t, x, save, rerender, keyPrefix),
+      x.result === 'in_progress' ? leftPart(t, x, save, rerender, keyPrefix) : null,
       x.result === 'done' ? labelled('What changed because of this work?', textBox(x.outcome, 140, (v) => { x.outcome = v; save(); }, `${keyPrefix}out-${t.id}`, 2)) : null,
       x.result === 'blocked' ? [
         seg(reasons.map((r) => ({ key: r.key, label: r.label })), x.reason, pick('reason'), `Why is ${t.title} blocked?`, `${keyPrefix}why-${t.id}`),
@@ -126,6 +172,7 @@ function tasksProblem(tasks, draft) {
   for (const t of tasks) {
     const x = draft.tasks[t.id];
     if (x.result === 'done' && !x.outcome.trim()) return `Write one line about what changed because of "${t.title}".`;
+    if (x.result === 'done' && !x.prefill && !x.asked) return `Choose how long you worked on "${t.title}" (None is fine).`;
     if (x.result === 'blocked' && !x.reason) return `Choose why "${t.title}" is blocked.`;
     if (x.result === 'blocked' && !x.detail.trim()) return `Write one line about the blocker on "${t.title}".`;
   }
@@ -139,6 +186,7 @@ function tasksPayload(tasks, draft) {
     if (x.result === 'done') o.outcome = x.outcome.trim();
     if (x.result === 'blocked') { o.block_reason = x.reason; o.block_detail = x.detail.trim(); }
     if (x.hours !== x.prefill) o.hours = x.hours;
+    if (x.result === 'in_progress' && x.left) o.left_h = x.left;
     return o;
   });
 }

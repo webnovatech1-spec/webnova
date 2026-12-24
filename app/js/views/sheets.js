@@ -20,7 +20,7 @@ import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js
 import { getDay, act, startBlock, loadDay } from '../day.js';
 import { serverNow, read } from '../api.js';
 import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
-import { projectPicker, WEEKDAYS, REPEAT_OPTIONS } from '../projects.js';
+import { projectPicker, whenControls, quickProject } from '../projects.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -219,23 +219,22 @@ export function addTaskSheet(app, prefill = {}) {
   if (!d) return;
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off', value: prefill.title || '' });
   // Starts on the last project used on this device; most-used projects are one tap away.
-  const project = projectPicker(d.projects, { preset: prefill.project_id, hint: (d.projects || []).length ? null : 'No projects yet. Ask your manager to add one.' });
+  const project = projectPicker(d.projects, { preset: prefill.project_id, hint: (d.projects || []).length ? null : 'No projects yet. Add one below, or ask your manager to add you to one.' });
+  // Members can start a project too; it waits for approval (Approvals.gs).
+  const newProject = quickProject((p) => { project.add(p); d.projects = [...(d.projects || []), p]; toast(`Project "${p.name}" sent for approval. You can add tasks to it now.`); }, { member: true });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
   const est = chips({ label: 'Estimate', options: PRESET_OPTIONS });
   const err = errorLine();
   // Repeat: daily or weekly work (for example "Upwork bidding") made by itself on each of those days.
   const dueField = field('Due date (optional)', due);
-  const weekday = h('select', { class: 'input', 'aria-label': 'Day of the week' }, WEEKDAYS.map((x) => h('option', { value: x }, x)));
-  const weekdayField = field('On', weekday);
-  weekdayField.hidden = true;
-  const repeat = chips({ label: 'Repeat', options: REPEAT_OPTIONS, value: 'no', onChange: (v) => { weekdayField.hidden = v !== 'week'; dueField.hidden = v !== 'no'; } });
+  const when = whenControls({ repeat: true, onChange: (v) => { dueField.hidden = v !== 'no'; } });
   openSheet({
     title: 'Add task',
     body: [
       field('Task', title),
       project.el,
-      repeat.el,
-      weekdayField,
+      newProject,
+      ...when.el,
       dueField,
       est.el,
       err
@@ -248,19 +247,22 @@ export function addTaskSheet(app, prefill = {}) {
           const t = title.value.trim();
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
-          if (est.get() === null) { err.textContent = 'Please choose an estimate.'; return false; }
-          if (repeat.get() !== 'no') {
-            const rr = await act('saveRepeat', { title: t, project_id: project.get(), estimate_h: est.get(), every: repeat.get(), weekday: weekday.value }, `Repeat "${t}"`);
+          const w = when.get();
+          if (w.error) { err.textContent = w.error; return false; }
+          if (est.get() === null && !w.time_from) { err.textContent = 'Please choose an estimate or a time slot.'; return false; }
+          const estimate = est.get() === null ? '' : est.get();
+          if (w.every !== 'no') {
+            const rr = await act('saveRepeat', { title: t, project_id: project.get(), estimate_h: estimate, every: w.every, days: w.days, time_from: w.time_from, time_to: w.time_to }, `Repeat "${t}"`);
             if (!rr.ok) { err.textContent = rr.message; return false; }
             project.remember();
             loadDay();
-            toast(rr.queued ? 'Saved on this device. It will be sent when you\'re back online.' : 'Repeating task added. Today\'s one is in your plan if today is one of its days. Stop it any time in My tasks.');
+            toast(rr.queued ? 'Saved on this device. It will be sent when you\'re back online.' : 'Repeating task sent for approval. Once approved, a fresh one is added to your plan on each of its days.');
             return true;
           }
-          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: est.get() }, `Add task "${t}"`);
+          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: estimate, time_from: w.time_from, time_to: w.time_to }, `Add task "${t}"`);
           if (!r.ok) { err.textContent = r.message; return false; }
           project.remember();
-          toast(savedText(r, 'Added to today\'s plan.'));
+          toast(savedText(r, 'Sent for approval. It shows in My tasks, and you can start it once it is approved.'));
           return true;
         }
       }

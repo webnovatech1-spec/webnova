@@ -1,7 +1,8 @@
 /*
  * member.js — The team member app: Today, My tasks, Progress, Team and Me,
  * plus the floating + button on every tab. People the manager allowed to
- * assign tasks also get an Assign tab.
+ * assign tasks also get an Assign tab, and the manager's deputy (can approve)
+ * an Approvals tab (approvals.js).
  *
  * Today (Plan, Work and Wrap-up) is in today.js and wrapup.js; My tasks in
  * mytasks.js; the + button's
@@ -16,6 +17,7 @@ import { renderMyTasks } from './mytasks.js';
 import { renderBoard } from './board.js';
 import { renderMe } from './me.js';
 import { renderAssign } from './assign.js';
+import { renderApprovals } from './approvals.js';
 import { plusMenu } from './sheets.js';
 
 const TABS = [
@@ -24,11 +26,12 @@ const TABS = [
   { route: 'progress', label: 'Progress', icon: 'progress' },
   { route: 'team', label: 'Team', icon: 'team' },
   { route: 'assign', label: 'Assign', icon: 'tasks', assigners: true },
+  { route: 'approvals', label: 'Approvals', short: 'Approve', icon: 'review', approvers: true },
   { route: 'me', label: 'Me', icon: 'me' }
 ];
 
 export function renderMember(root, app, route) {
-  const tabs = TABS.filter((t) => !t.assigners || app.me.can_assign);
+  const tabs = TABS.filter((t) => (!t.assigners || app.me.can_assign) && (!t.approvers || app.me.can_approve));
   const tab = tabs.find((t) => t.route === route) ? route : 'today';
   if (tab !== route) history.replaceState(null, '', '#/today');
   const content = h('div', { class: 'stack' });
@@ -39,5 +42,6 @@ export function renderMember(root, app, route) {
   if (tab === 'progress') return renderProgress(content);
   if (tab === 'team') return renderBoard(content);
   if (tab === 'assign') return renderAssign(content);
+  if (tab === 'approvals') return renderApprovals(content);
   content.append(renderMe(app));
 }
