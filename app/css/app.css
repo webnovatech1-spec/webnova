@@ -1272,3 +1272,13 @@ body::before { content: ''; position: fixed; z-index: -1; pointer-events: none; 
   .nav-mini .nav-add svg { width: 13px; height: 13px; }
   @media (hover: hover) { .nav-mini .nav-add:hover { transform: scale(1.08); } }
 }
+
+/* ---- 1.12.2: phones and tablets: Nova at the bottom right ---------------------------------
+ * On the right like on a computer. A team member also has the round + button there,
+ * so Nova sits just above it; the manager has no + button, so Nova takes that corner.
+ * Speech bubbles open to Nova's left so they stay on screen. */
+@media (max-width: 899px) {
+  .nova-corner { left: auto; right: 16px; }
+  .nova-corner.nova-with-fab { bottom: calc(var(--tabbar-h) + 16px + 60px + 12px + env(safe-area-inset-bottom)); }
+  .nova-corner .nova-hint { left: auto; right: calc(100% - 6px); }
+}
