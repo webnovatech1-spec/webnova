@@ -19,6 +19,9 @@ import { renderMe } from './me.js';
 import { renderAssign } from './assign.js';
 import { renderApprovals } from './approvals.js';
 import { plusMenu } from './sheets.js';
+import { cornerBuddy } from '../mascot.js';
+import { quickBar } from '../theme.js';
+import { announceBar, startAnnouncePolling } from '../announce.js';
 
 const TABS = [
   { route: 'today', label: 'Today', icon: 'today' },
@@ -36,7 +39,13 @@ export function renderMember(root, app, route) {
   if (tab !== route) history.replaceState(null, '', '#/today');
   const content = h('div', { class: 'stack' });
   const fab = h('button', { type: 'button', class: 'fab', 'aria-label': 'Add: task, time, idea, shout-out or blocker', onclick: () => plusMenu(app) }, icon('plus', 28));
-  renderShell(root, { tabs, active: tab, content, fab });
+  // Nova sits in the corner of every tab except Today, which has its own Nova card.
+  // The manager's announcements sit above every screen (announce.js).
+  startAnnouncePolling();
+  // Computer: the + becomes a small Add button on the right of My tasks in the side menu (the floating + is for phones).
+  const add = h('button', { type: 'button', class: 'nav-add', title: 'Add a task, time, idea, shout-out or blocker', 'aria-label': 'Add: task, time, idea, shout-out or blocker', onclick: () => plusMenu(app) },
+    icon('plus', 16));
+  renderShell(root, { tabs, active: tab, content, fab, add, addTo: 'tasks', buddy: tab === 'today' ? null : cornerBuddy(app, true, tab), notice: announceBar(), quick: quickBar(app, '#/me') });
   if (tab === 'today') return renderToday(content, app);
   if (tab === 'tasks') return renderMyTasks(content);
   if (tab === 'progress') return renderProgress(content);

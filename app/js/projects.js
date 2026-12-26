@@ -7,6 +7,9 @@
  *    starts on the project this device used last, and shows the 3 projects
  *    used most often on this device as one-tap buttons above the full list.
  *    What was used is remembered on this device only (never sent anywhere).
+ *  - Projects belong to the people on them: pickers show a person only their
+ *    own projects (filter()), and the manager's quick "New project" is made
+ *    for the people ticked in the form.
  *  - quickProject(): "New project" inside the manager's Assign form: name,
  *    client and type, saved at once and chosen in the list.
  *  - projectList() and projectSheet(): the manager's project overview and
@@ -122,6 +125,23 @@ export function projectPicker(projects, { preset = '', hint = null } = {}) {
       select.append(h('option', { value: p.id }, projectName(p)));
       select.value = p.id;
       drawQuick();
+    },
+    /**
+     * Offer only some projects (for example only the chosen person's own).
+     * keep(project) says which; empty: the message to show when none fit.
+     */
+    filter(keep, empty = 'No projects') {
+      const shown = list.filter(keep);
+      const was = select.value;
+      select.replaceChildren(h('option', { value: '' }, shown.length ? 'Choose a project' : empty), ...shown.map((p) => h('option', { value: p.id }, projectName(p))));
+      select.value = shown.some((p) => p.id === was) ? was : shown.some((p) => p.id === last) ? last : '';
+      select.disabled = !shown.length;
+      quick.replaceChildren(...shown.filter((p) => use[p.id]).sort((a, b) => use[b.id] - use[a.id]).slice(0, 3).map((p) => {
+        const b = h('button', { type: 'button', class: 'chip' + (select.value === p.id ? ' chip-on' : ''), 'aria-pressed': String(select.value === p.id) }, p.name);
+        b.addEventListener('click', () => { select.value = p.id; this.filter(keep, empty); });
+        return b;
+      }));
+      quick.hidden = !quick.children.length;
     }
   };
 }
@@ -130,7 +150,7 @@ export function projectPicker(projects, { preset = '', hint = null } = {}) {
  * "New project" for the manager's Assign form. onAdded(project) runs after it is saved.
  * Saved straight away (it needs the server's answer), so it works only online.
  */
-export function quickProject(onAdded, { member = false } = {}) {
+export function quickProject(onAdded, { member = false, people = null } = {}) {
   const name = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Project name' });
   const client = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Client (optional)' });
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: 'client' });
@@ -145,9 +165,12 @@ export function quickProject(onAdded, { member = false } = {}) {
   save.addEventListener('click', async () => {
     err.textContent = '';
     if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return; }
+    // The manager's new project belongs to the people ticked in the form (people() gives their ids).
+    const members = people ? people() : [];
+    if (!member && !members.length) { err.textContent = 'Tick who the task is for first: the project will be theirs.'; return; }
     save.disabled = true;
     try {
-      const r = await api.send(member ? 'addProject' : 'mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get() });
+      const r = await api.send(member ? 'addProject' : 'mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get(), ...(member ? {} : { members }) });
       onAdded(r.project);
       name.value = ''; client.value = '';
       box.hidden = true; open.textContent = '+ New project';
@@ -237,12 +260,13 @@ export function projectSheet(p, onSaved, people = []) {
     body: [field('Project name', name), field('Client (optional)', client), type.el,
       h('p', { class: 'field-hint' }, 'Client: work for a client (counts as client hours). Internal: our own work. Learning: courses and practice. Other: anything else.'),
       field('Deadline (optional)', due), field('Hours budget (optional)', budget, 'All hours logged on the project count against it. You get a warning at 90%.'),
-      pickPeople ? field('People on this project', pickPeople, 'They see it when they add tasks. Anyone you assign a task in it sees it too.') : null,
+      pickPeople ? field('Who this project is for', pickPeople, 'The project belongs to these people: only they see it and get tasks in it. Usually one person.') : null,
       archived, err],
     actions: [{ label: 'Cancel' }, {
       label: 'Save', kind: 'primary', onClick: async () => {
         err.textContent = '';
         if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return false; }
+        if (pickPeople && !on.size && !archivedInput.checked) { err.textContent = 'Please tick who this project is for (at least one person).'; return false; }
         try {
           const r = await api.send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
             type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim(),
@@ -254,4 +278,33 @@ export function projectSheet(p, onSaved, people = []) {
       }
     }]
   });
+}
+
+// ---- Estimate: presets, or Other for any amount ----------------------------------------------
+
+const EST_PRESETS = [0.5, 1, 2, 4, 8];
+
+/**
+ * The estimate chips (0.5 h to 8 h) plus "Other", which shows a box for any
+ * amount in quarter hours (0.25 to 40). get(): the hours, or null when none
+ * is chosen (or the typed amount isn't valid yet; check() says why).
+ */
+export function estimatePicker({ label = 'Estimate', value = null } = {}) {
+  const custom = value !== null && value !== undefined && value !== '' && !EST_PRESETS.includes(Number(value));
+  const box = h('input', { class: 'input input-num', type: 'number', min: '0.25', max: '40', step: '0.25', inputmode: 'decimal',
+    'aria-label': 'Estimate in hours', placeholder: 'Hours', value: custom ? String(value) : '' });
+  const other = h('div', { class: 'row-inline', hidden: !custom }, box, h('span', { class: 'small muted' }, 'hours (quarter hours, up to 40)'));
+  const pick = chips({ label, value: custom ? 'other' : (value === '' ? null : value),
+    options: [...EST_PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), { key: 'other', label: 'Other' }],
+    onChange: (v) => { other.hidden = v !== 'other'; if (v === 'other') box.focus(); } });
+  const typed = () => {
+    const n = Number(box.value);
+    return box.value !== '' && n >= 0.25 && n <= 40 && Math.round(n * 4) === n * 4 ? n : null;
+  };
+  return {
+    el: h('div', null, pick.el, other),
+    get: () => (pick.get() === 'other' ? typed() : pick.get()),
+    /** A message when "Other" is chosen but the amount isn't valid; '' otherwise. */
+    check: () => (pick.get() === 'other' && typed() === null ? 'Type the estimate in hours: quarter hours from 0.25 to 40 (for example 1.5 or 12).' : '')
+  };
 }

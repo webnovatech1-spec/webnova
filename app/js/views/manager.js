@@ -9,13 +9,16 @@
  * Team (from the last-known data).
  */
 import { h } from '../ui.js';
-import { renderShell } from './shell.js';
+import { renderShell, pageHeader } from './shell.js';
+import { renderAnnouncements } from '../announce.js';
 import { renderSettings } from './settings.js';
 import { renderTasks } from './tasks.js';
 import { renderTeam } from './team.js';
 import { renderMorning } from './morning.js';
 import { renderReview } from './review.js';
 import { store } from '../store.js';
+import { cornerBuddy } from '../mascot.js';
+import { quickBar } from '../theme.js';
 
 const TABS = [
   { route: 'board', label: 'Morning board', short: 'Morning', icon: 'board' },
@@ -42,7 +45,7 @@ export function renderManager(root, app, route, arg) {
   const tabs = TABS.map((t) => (t.route === 'team' && pending ? { ...t, badge: pending }
     : t.route === 'review' && reviews ? { ...t, badge: reviews } : t));
   const content = h('div', { class: 'stack' });
-  renderShell(root, { tabs, active: tab, content });
+  renderShell(root, { tabs, active: tab, content, buddy: cornerBuddy(app, false, tab), quick: quickBar(app, '#/settings/account') });
 
   // Keep the Review queue badge in step when the board or the queue loads.
   const onCounts = (n) => {
@@ -66,5 +69,7 @@ export function renderManager(root, app, route, arg) {
   }
   if (tab === 'team') return renderTeam(content, app, arg ? decodeURIComponent(arg) : '');
   if (tab === 'review') return renderReview(content, app, onCounts);
+  // #/board/announcements: the Announcements page (opened from the Morning board's header button).
+  if (arg === 'announcements') return renderAnnouncements(content, pageHeader);
   return renderMorning(content, app, onCounts);
 }

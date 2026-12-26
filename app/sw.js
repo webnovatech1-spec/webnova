@@ -33,6 +33,9 @@ const SHELL = [
   'js/ui.js',
   'js/fmt.js',
   'js/day.js',
+  'js/mascot.js',
+  'js/announce.js', 'js/theme.js',
+  'js/views/chat.js',
   'js/views/shell.js',
   'js/views/today.js',
   'js/views/sheets.js',
@@ -66,7 +69,9 @@ const SHELL = [
   'icons/apple-touch-icon.png',
   'icons/favicon-32.png',
   'icons/logo-light.svg',
-  'icons/logo-dark.svg'
+  'icons/logo-dark.svg',
+  'icons/mark-plain.svg',
+  'icons/ring.svg'
 ];
 
 self.addEventListener('install', (event) => {

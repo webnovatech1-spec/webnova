@@ -72,7 +72,7 @@ export async function act(action, data, label, optimistic) {
  * Start the timer on a task, or a break, meeting or learning block. Shown at
  * once (also offline); the server then confirms it for every device.
  */
-export function startBlock(type, task, plannedMin) {
+export function startBlock(type, task, plannedMin, note) {
   if (type === 'task' && (task.estimate_h === null || task.estimate_h === undefined)) {
     toast(`Choose an estimate for "${task.title}" first (in Plan).`);
     return Promise.resolve({ ok: false });
@@ -80,7 +80,8 @@ export function startBlock(type, task, plannedMin) {
   const at = api.serverNow().toISOString();
   const label = type === 'task' ? `Start "${task.title}"` : `Start ${type}`;
   const planned = type === 'task' ? null : (plannedMin || null);
-  return act('startBlock', { type, task_id: task ? task.id : '', at, ...(planned ? { planned_min: planned } : {}) }, label, (d) => {
+  if (type === 'break') nova(note ? 'namaz' : 'break');
+  return act('startBlock', { type, task_id: task ? task.id : '', at, ...(planned ? { planned_min: planned } : {}), ...(note ? { note } : {}) }, note ? `Start ${note.toLowerCase()} break` : label, (d) => {
     if (!d.day || !d.day.checkin_at) return;
     if (d.current) {
       const cur = (d.log || []).find((b) => b.id === d.current.id);
@@ -99,9 +100,48 @@ export function startBlock(type, task, plannedMin) {
       if (p.status === 'open') p.status = 'in_progress';
     }
     const b = { id: 'local-' + api.newRequestId().slice(0, 10), work_date: d.work_date, start: at, end: '', type,
-      task_id: task ? task.id : '', task_title: task ? task.title : '', source: 'timer', planned_min: planned, over_min: 0 };
+      task_id: task ? task.id : '', task_title: task ? task.title : '', source: 'timer', planned_min: planned, over_min: 0, note: note || '' };
     d.log = [...(d.log || []), b];
     d.current = b;
+  });
+}
+
+/** Tell Nova, the planet buddy, what just happened (mascot.js listens). */
+export function nova(type) { window.dispatchEvent(new CustomEvent('nova', { detail: { type } })); }
+
+/** Close the running block on this device's copy of the day. */
+function endCurrent(d, at) {
+  if (!d.current) return;
+  const cur = (d.log || []).find((b) => b.id === d.current.id);
+  if (cur) cur.end = at;
+  d.current = null;
+}
+
+/** Stop the timer without starting anything else. */
+export function stopTimer() {
+  const at = api.serverNow().toISOString();
+  return act('stopTimer', { at }, 'Stop the timer', (d) => {
+    if (d.current && d.current.type === 'task') d.resume_task_id = d.current.task_id;
+    endCurrent(d, at);
+  });
+}
+
+/** Mark a task Done from the timer card (with its outcome line); its timer stops. */
+export function finishTask(task, outcome) {
+  const at = api.serverNow().toISOString();
+  nova('done');
+  return act('finishTask', { task_id: task.id, outcome, at }, `Finish "${task.title}"`, (d) => {
+    if (d.current && d.current.type === 'task' && d.current.task_id === task.id) endCurrent(d, at);
+    const p = (d.plan || []).find((t) => t.id === task.id);
+    if (p) { p.status = 'done'; p.outcome = outcome; }
+    if (d.resume_task_id === task.id) d.resume_task_id = '';
+  });
+}
+
+/** "Yes, still working": the task timer carries on. */
+export function stillWorking(blockId) {
+  return act('stillWorking', { block_id: blockId }, 'Still working', (d) => {
+    if (d.current && d.current.id === blockId) { d.current.asked = false; d.current.ask_at = ''; }
   });
 }
 
@@ -125,6 +165,12 @@ setInterval(() => {
     el.textContent = over ? `${-left} min over` : left === 0 ? 'Time is up' : `${left} min left`;
     el.classList.toggle('over', over || left === 0);
     if (left <= 0) timeUp(el.dataset.block, el.dataset.what);
+  });
+  // "Still working?" on a long task timer: the question appears when it is due.
+  document.querySelectorAll('[data-ask-at]').forEach((el) => {
+    if (!el.hidden || now < new Date(el.dataset.askAt)) return;
+    el.hidden = false;
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* not supported */ }
   });
 }, 1000);
 

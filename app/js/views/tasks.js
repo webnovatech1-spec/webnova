@@ -33,7 +33,7 @@ import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
-import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText } from '../projects.js';
+import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText, estimatePicker } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
 const SETTINGS_KEY = 'cache:mgrSettings'; // shared with Settings (admin.js)
@@ -173,7 +173,7 @@ export function renderTasks(container, app, where) {
 
   function edit(t) {
     editSheet(t, {
-      people: data.people, action: 'mgrEditTask', manager: true,
+      people: data.people, projects: data.projects, action: 'mgrEditTask', manager: true,
       onDone: (nt) => { const i = data.tasks.findIndex((x) => x.id === t.id); if (i >= 0) data.tasks[i] = nt; save(); }
     });
   }
@@ -249,15 +249,25 @@ export function assignSheet(opts) {
   const showCount = () => { pickCount.textContent = picked.size > 1 ? `${picked.size} people: each gets their own copy.` : ''; };
   const who = h('div', { class: 'pick-list', role: 'group', 'aria-label': 'Assign to' }, opts.people.map((p) => {
     const box = h('input', { type: 'checkbox', checked: picked.has(p.id) });
-    box.addEventListener('change', () => { if (box.checked) picked.add(p.id); else picked.delete(p.id); showCount(); });
+    box.addEventListener('change', () => { if (box.checked) picked.add(p.id); else picked.delete(p.id); showCount(); onlyTheirs(); });
     return h('label', { class: 'pick' }, box, h('span', null, p.name, h('span', { class: 'small muted' }, ` ${p.role_label}`)));
   }));
-  const project = projectPicker(opts.projects, { preset: opts.projectId || '', hint: (opts.projects || []).length ? null : 'No projects yet.' });
-  // The manager can add a project right here (assigners can't).
-  const newProject = opts.action === 'mgrAssignTask' ? quickProject((p) => { project.add(p); toast(`Project "${p.name}" added.`); }) : null;
+  const project = projectPicker(opts.projects, { preset: opts.projectId || '' });
+  // A project belongs to the people on it: offer only projects every ticked person is on.
+  const onlyTheirs = () => {
+    const ids = [...picked];
+    const names = opts.people.filter((p) => picked.has(p.id)).map((p) => p.name.split(' ')[0]);
+    project.filter((p) => ids.length > 0 && ids.every((id) => (p.members || []).includes(id)),
+      !ids.length ? 'Tick who it is for first' : ids.length === 1 ? `${names[0]} has no projects yet` : 'No project they are all on');
+  };
+  // The manager can add a project right here, for the people ticked (assigners can't).
+  const newProject = opts.action === 'mgrAssignTask'
+    ? quickProject((p) => { project.add(p); onlyTheirs(); project.select.value = p.id; toast(`Project "${p.name}" added.`); }, { people: () => [...picked] })
+    : null;
+  onlyTheirs();
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });
   const dueField = field('Due date (optional)', due);
-  const est = chips({ label: 'Estimate (optional)', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })) });
+  const est = estimatePicker({ label: 'Estimate (optional)' });
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: 'normal' });
   const note = h('textarea', { class: 'input', rows: '3', maxlength: '500' });
   const err = h('p', { class: 'form-error', role: 'alert' });
@@ -279,22 +289,25 @@ export function assignSheet(opts) {
           if (!picked.size) { err.textContent = 'Please tick who the task is for.'; return false; }
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
           if (w.error) { err.textContent = w.error; return false; }
+          if (est.check()) { err.textContent = est.check(); return false; }
           if (every !== 'no' && est.get() === null && !w.time_from) { err.textContent = 'A repeating task needs an estimate or a time slot.'; return false; }
           const ids = opts.people.filter((p) => picked.has(p.id)).map((p) => p.id);
           let ok = 0, queued = 0;
+          const warnings = [];
           for (const id of ids) {
             try {
               if (every !== 'no') {
                 const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: est.get() === null ? '' : est.get(),
                   priority: prio.get(), every, days: w.days, time_from: w.time_from, time_to: w.time_to, note: note.value.trim() });
                 if (opts.onRepeat) opts.onRepeat(r.repeat);
+                if (r.slot_warning) warnings.push(r.slot_warning);
               } else {
                 const r = await api.enqueue(opts.action, {
                   title: t, assignee_id: id, project_id: project.get(), due_date: due.value,
                   estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim(),
                   time_from: w.time_from, time_to: w.time_to
                 }, `Assign "${t}"`);
-                if (r.queued) queued++; else opts.onDone(r.task);
+                if (r.queued) queued++; else { opts.onDone(r.task); if (r.slot_warning) warnings.push(r.slot_warning); }
               }
               ok++;
             } catch (e) {
@@ -303,6 +316,8 @@ export function assignSheet(opts) {
             }
           }
           project.remember();
+          // A set time outside someone's shift is saved, with a warning.
+          if (warnings.length) { toast(warnings.join(' '), 'error'); return true; }
           if (queued) toast('Saved on this device. It will be sent when you\'re back online.');
           else if (every !== 'no') toast(ids.length > 1 ? `Repeating task added for ${ids.length} people.` : 'Repeating task added.');
           else toast(ids.length > 1 ? `Assigned to ${ids.length} people.` : 'Assigned.');
@@ -321,11 +336,14 @@ export function editSheet(t, opts) {
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()), value: t.due_date || '' });
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: t.priority || 'normal' });
   const canEst = opts.manager || !t.estimate_locked;
-  const est = canEst ? chips({ label: 'Estimate' + (t.estimate_locked ? ' (locked: work has started)' : ''), options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), value: t.estimate_h }) : null;
+  const est = canEst ? estimatePicker({ label: 'Estimate' + (t.estimate_locked ? ' (locked: work has started)' : ''), value: t.estimate_h }) : null;
   const title = opts.manager ? null : h('input', { class: 'input', type: 'text', maxlength: '120', value: t.title });
+  // Move it only to someone on the task's project (a project belongs to the people on it).
+  const proj = (opts.projects || []).find((p) => p.id === t.project_id);
+  const movable = proj && proj.members ? opts.people.filter((p) => proj.members.includes(p.id) || p.id === t.assignee_id) : opts.people;
   const who = opts.manager ? h('select', { class: 'input' },
     (t.assignee_active ? [] : [h('option', { value: t.assignee_id, selected: true }, `${t.assignee_name} (deactivated)`)]),
-    opts.people.map((p) => h('option', { value: p.id, selected: p.id === t.assignee_id }, `${p.name} (${p.role_label})`))) : null;
+    movable.map((p) => h('option', { value: p.id, selected: p.id === t.assignee_id }, `${p.name} (${p.role_label})`))) : null;
   const note = opts.manager ? h('textarea', { class: 'input', rows: '2', maxlength: '500' }) : null;
   const err = h('p', { class: 'form-error', role: 'alert' });
   const send = async (payload, label) => {
@@ -341,7 +359,7 @@ export function editSheet(t, opts) {
   };
   const sheet = openSheet({
     title: `Edit "${t.title}"`,
-    body: [title ? field('Task', title) : null, who ? field('Assigned to', who) : null, field('Due date', due), prio.el,
+    body: [title ? field('Task', title) : null, who ? field('Assigned to', who, proj && proj.members ? 'Only people on this project. Add more in Projects, Edit.' : null) : null, field('Due date', due), prio.el,
       est ? est.el : h('p', { class: 'small muted' }, `Estimate ${fmtHours(t.estimate_h)}: locked because work has started.`),
       note ? field('Note to the assignee (optional)', note, 'It goes into your notes with them.') : null,
       h('button', { type: 'button', class: 'btn btn-danger-ghost btn-small', onclick: async () => {
@@ -357,6 +375,7 @@ export function editSheet(t, opts) {
         label: 'Save', kind: 'primary', onClick: async () => {
           err.textContent = '';
           const payload = { due_date: due.value, priority: prio.get() };
+          if (est && est.check()) { err.textContent = est.check(); return false; }
           if (est && est.get() !== null && est.get() !== t.estimate_h) payload.estimate_h = est.get();
           if (title) { if (!title.value.trim()) { err.textContent = 'Please write a short task title.'; return false; } payload.title = title.value.trim(); }
           if (who && who.value !== t.assignee_id) payload.assignee_id = who.value;
@@ -378,8 +397,11 @@ export function editSheet(t, opts) {
 export function repeatSheet(r, opts) {
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', value: r.title });
   const project = projectPicker(opts.projects, { preset: r.project_id });
+  // Only the person's own projects (members' lists already hold only their own).
+  project.filter((p) => !p.members || p.members.includes(r.assignee_id), 'No projects for this person');
+  if (!project.get()) project.select.value = r.project_id;
   const when = whenControls({ repeat: true, value: { every: r.every, days: r.days || [], time_from: r.time_from, time_to: r.time_to } });
-  const est = chips({ label: 'Estimate', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), value: PRESETS.includes(r.estimate_h) ? r.estimate_h : null });
+  const est = estimatePicker({ label: 'Estimate', value: r.estimate_h === '' || r.estimate_h === undefined ? null : r.estimate_h });
   const prio = opts.action === 'mgrSaveRepeat' ? chips({ label: 'Priority', options: PRIO_OPTIONS, value: r.priority || 'normal' }) : null;
   const err = h('p', { class: 'form-error', role: 'alert' });
   openSheet({
@@ -394,6 +416,7 @@ export function repeatSheet(r, opts) {
         if (!title.value.trim()) { err.textContent = 'Please write a short task title.'; return false; }
         if (w.error) { err.textContent = w.error; return false; }
         if (w.every === 'no') { err.textContent = 'To stop repeating, use Stop instead.'; return false; }
+        if (est.check()) { err.textContent = est.check(); return false; }
         if (est.get() === null && !w.time_from) { err.textContent = 'Please choose an estimate or a time slot.'; return false; }
         try {
           const res = await api.send(opts.action, { edit: r.id, title: title.value.trim(), project_id: project.get(),

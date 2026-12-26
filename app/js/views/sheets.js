@@ -20,7 +20,7 @@ import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js
 import { getDay, act, startBlock, loadDay } from '../day.js';
 import { serverNow, read } from '../api.js';
 import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
-import { projectPicker, whenControls, quickProject } from '../projects.js';
+import { projectPicker, whenControls, quickProject, estimatePicker } from '../projects.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -223,7 +223,7 @@ export function addTaskSheet(app, prefill = {}) {
   // Members can start a project too; it waits for approval (Approvals.gs).
   const newProject = quickProject((p) => { project.add(p); d.projects = [...(d.projects || []), p]; toast(`Project "${p.name}" sent for approval. You can add tasks to it now.`); }, { member: true });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
-  const est = chips({ label: 'Estimate', options: PRESET_OPTIONS });
+  const est = estimatePicker({ label: 'Estimate' });
   const err = errorLine();
   // Repeat: daily or weekly work (for example "Upwork bidding") made by itself on each of those days.
   const dueField = field('Due date (optional)', due);
@@ -249,6 +249,7 @@ export function addTaskSheet(app, prefill = {}) {
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
           const w = when.get();
           if (w.error) { err.textContent = w.error; return false; }
+          if (est.check()) { err.textContent = est.check(); return false; }
           if (est.get() === null && !w.time_from) { err.textContent = 'Please choose an estimate or a time slot.'; return false; }
           const estimate = est.get() === null ? '' : est.get();
           if (w.every !== 'no') {

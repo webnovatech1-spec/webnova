@@ -30,11 +30,12 @@ import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, fmtMoney, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
-import { slotText } from '../projects.js';
-import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock } from '../day.js';
+import { slotText, estimatePicker } from '../projects.js';
+import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock, stopTimer, finishTask, stillWorking, nova } from '../day.js';
 import { addTaskSheet, blockSheet, leaveSheet, switchSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
 import { wrapMode, confirmCard } from './wrapup.js';
 import { weekendCards } from './weekend.js';
+import { todayBuddy } from '../mascot.js';
 
 const expanded = new Set(); // tasks showing the "hours today" presets
 // A redraw asked for by the screen itself (a mode change), even if the data is the same.
@@ -47,6 +48,8 @@ export function renderToday(container, app) {
     dayEvents.removeEventListener('error', onError);
   };
   let last = '';
+  // Nova, the planet buddy: one card for the whole visit, put back under the header after each redraw.
+  const buddy = todayBuddy(app);
   function draw(e) {
     if (!container.isConnected) return off();
     const d = getDay();
@@ -60,6 +63,8 @@ export function renderToday(container, app) {
     const key = a && a.dataset ? a.dataset.key : null;
     const sel = a && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
     mount(container, d ? view(d, app) : [header(app, null), card(null, h('p', { class: 'muted' }, 'Loading your day…'))]);
+    // The greeting becomes Nova's stage: Nova lives right of the greeting, next to "Ask Nova" (mascot.js).
+    if (buddy) { const hd = container.querySelector('.page-header'); if (hd) { hd.classList.add('nova-hero'); hd.append(buddy); } }
     if (key) {
       const el = container.querySelector(`[data-key="${key}"]`);
       if (el) { el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (_) { /* not a text box */ } }
@@ -321,13 +326,14 @@ const dayRunning = (d) => !!(d && d.day && d.day.checkin_at && !d.day.checkout_a
  */
 export function startTask(t) {
   if (t.estimate_h !== null && t.estimate_h !== undefined) return startBlock('task', t);
-  const est = chips({ label: 'Estimate', options: PRESETS.map((v) => ({ key: v, label: fmtHours(v) })) });
+  const est = estimatePicker({ label: 'Estimate' });
   const err = h('p', { class: 'form-error', role: 'alert' });
   openSheet({
     title: `Start "${t.title}"`,
     body: [h('p', { class: 'small muted' }, 'How long will it take? The estimate locks once you start.'), est.el, err],
     actions: [{ label: 'Cancel' }, {
       label: 'Start', kind: 'primary', onClick: async () => {
+        if (est.check()) { err.textContent = est.check(); return false; }
         const v = est.get();
         if (v === null) { err.textContent = 'Please choose an estimate.'; return false; }
         const r = await act('planChange', { op: 'update', task_id: t.id, estimate_h: v }, `Estimate for "${t.title}"`);
@@ -381,10 +387,11 @@ function planMode(d, app, beforeStart) {
     const at = () => serverNow().toISOString();
     out.push(h('div', { class: 'start-block' },
       h('button', {
-        type: 'button', class: 'btn btn-primary btn-block btn-large', 'data-key': 'start-day',
+        type: 'button', class: 'btn btn-primary btn-block btn-large btn-glow', 'data-key': 'start-day',
         onclick: () => {
           const t = at();
           store.set('todayMode', { date: d.work_date, mode: 'work' });
+          nova('checkin');
           act('checkIn', { at: t }, 'Start my day', (dd) => { dd.day = { ...(dd.day || {}), checkin_at: t }; });
         }
       }, icon('play', 20), 'Start my day'),
@@ -491,9 +498,12 @@ function nowCard(d, app) {
   const cur = d.current;
   const all = [...(d.plan || []), ...(d.open_tasks || [])].filter((t) => !t.draft);
   const resume = d.resume_task_id ? all.find((t) => t.id === d.resume_task_id) : null;
+  const onNamaz = cur && cur.type === 'break' && cur.note === NAMAZ;
   const quick = ['break', 'meeting', 'learning'].filter((t) => !cur || cur.type !== t).map((t) => h('button', {
     type: 'button', class: 'btn btn-ghost', 'data-key': 'q-' + t, onclick: () => lengthSheet(t)
   }, icon(TYPE_ICON[t], 18), TYPE_LABEL[t]));
+  // A Namaz break: its own short break, not taken from the shift's break time.
+  if (!onNamaz) quick.push(h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'q-namaz', onclick: () => lengthSheet('namaz') }, icon('clock', 18), 'Namaz'));
 
   if (!cur) {
     const pick = byTop3(d.plan).filter(isOpenTask).slice(0, 4);
@@ -509,22 +519,55 @@ function nowCard(d, app) {
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => addTaskSheet(app) }, icon('plus', 18), 'Add task')));
   }
 
-  const title = cur.type === 'task' ? (cur.task_title || 'Task') : TYPE_LABEL[cur.type];
+  const what = onNamaz ? 'Namaz break' : TYPE_LABEL[cur.type];
+  const title = cur.type === 'task' ? (cur.task_title || 'Task') : what;
+  const curTask = cur.type === 'task' ? all.find((t) => t.id === cur.task_id) : null;
   return h('section', { class: 'now-card now-running', 'aria-label': 'Now working on' },
-    h('p', { class: 'eyebrow' }, icon(TYPE_ICON[cur.type], 16), cur.type === 'task' ? ' Now working on' : ` ${TYPE_LABEL[cur.type]}`),
+    h('p', { class: 'eyebrow' }, icon(TYPE_ICON[cur.type], 16), cur.type === 'task' ? ' Now working on' : ` ${what}`),
     h('h2', { class: 'now-title' }, title),
     h('p', { class: 'now-timer', 'data-since': cur.start, role: 'timer' }, fmtElapsed(serverNow() - new Date(cur.start))),
     h('p', { class: 'muted small' }, `Since ${fmtTime(cur.start)}${cur.id.startsWith('local-') ? ' · saving…' : ''}`),
     // A break, meeting or learning block counts down to its planned length, then shows the minutes over.
     cur.planned_min ? h('p', { class: 'now-left' },
       h('span', null, `Planned ${fmtMin(cur.planned_min)} · `),
-      h('strong', { 'data-until': new Date(new Date(cur.start).getTime() + cur.planned_min * 60000).toISOString(), 'data-block': cur.id, 'data-what': TYPE_LABEL[cur.type].toLowerCase() }, '')) : null,
+      h('strong', { 'data-until': new Date(new Date(cur.start).getTime() + cur.planned_min * 60000).toISOString(), 'data-block': cur.id, 'data-what': what.toLowerCase() }, '')) : null,
+    // "Still working?": shows when the task timer has run a long time without an answer.
+    cur.type === 'task' && cur.ask_at && !cur.id.startsWith('local-') ? h('div', {
+      class: 'still-ask', role: 'alert', 'data-ask-at': cur.asked ? new Date(0).toISOString() : cur.ask_at, hidden: true
+    },
+    h('p', null, h('strong', null, `Still working on ${title}?`)),
+    h('p', { class: 'small muted' }, 'With no answer, the timer stops soon, at the time this was asked, and it is noted in your day log.'),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn btn-primary', 'data-key': 'still-yes', onclick: () => stillWorking(cur.id) }, 'Yes, still working'),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'still-stop', onclick: () => stopTimer() }, 'Stop the timer'))) : null,
     cur.type !== 'task' && resume
       ? h('button', { type: 'button', class: 'btn btn-accent btn-block', 'data-key': 'resume', onclick: () => startBlock('task', resume) }, icon('play', 18), `Back to ${resume.title}`)
       : null,
     h('div', { class: 'now-actions' },
+      curTask ? h('button', { type: 'button', class: 'btn btn-primary', 'data-key': 'done-now', onclick: () => doneSheet(curTask) }, icon('check', 18), 'Done') : null,
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'switch', onclick: () => switchSheet(app) }, icon('switch', 18), 'Switch task'),
-      quick));
+      quick,
+      h('button', { type: 'button', class: 'btn btn-ghost btn-stop', 'data-key': 'stop', onclick: () => stopTimer() }, icon('stop', 18), 'Stop timer')));
+}
+
+/** Finish the running task from the timer card: one line on what changed, as in the wrap-up. */
+function doneSheet(task) {
+  const box = h('textarea', { class: 'input', rows: '2', maxlength: '140', 'data-key': 'done-outcome', placeholder: 'For example: Home page live with the new slider' });
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  openSheet({
+    title: `Done: ${task.title}`,
+    body: [h('label', { class: 'field-label' }, 'What changed because of this?'), box,
+      h('p', { class: 'field-hint' }, 'One line, up to 140 characters. It goes to your manager\'s review with the hours from your timer.'), err],
+    actions: [{ label: 'Cancel' }, { label: 'Mark as done', kind: 'primary', onClick: async () => {
+      const text = box.value.trim();
+      if (!text) { err.textContent = `Write one line about what changed because of "${task.title}".`; return false; }
+      const r = await finishTask(task, text);
+      if (!r.ok) { err.textContent = r.message || 'Couldn\'t save. Please try again.'; return false; }
+      toast(r.queued ? 'Saved on this device. It will be sent when you\'re back online.' : `"${task.title}" is done.`);
+      return true;
+    } }]
+  });
+  setTimeout(() => box.focus(), 50);
 }
 
 function planListWork(d, app) {
@@ -561,6 +604,8 @@ function dayLogBody(blocks, workDate, overtime, app) {
       h('span', { class: 'log-time' }, `${fmtTime(b.start)} – ${b.end ? fmtTime(b.end) : 'now'}`),
       h('span', { class: 'log-what' }, icon(TYPE_ICON[b.type], 16), h('span', null, b.type === 'task' ? (b.task_title || 'Task') : TYPE_LABEL[b.type]),
         b.source === 'auto_closed' ? h('span', { class: 'pill pill-warn' }, 'Stopped at shift end') : null,
+        b.note === NAMAZ ? h('span', { class: 'pill' }, 'Namaz') : null,
+        b.idle_stop ? h('span', { class: 'pill pill-warn' }, 'Stopped: no answer to "Still working?"') : null,
         b.end && b.over_min > 0 ? h('span', { class: 'pill pill-warn' }, `${fmtMin(b.over_min)} over (planned ${fmtMin(b.planned_min)})`) : null),
       h('span', { class: 'log-dur' }, fmtMin(blockMinutes(b, now)))))))
       : h('p', { class: 'muted' }, 'No time yet. Start a task and the log fills in by itself.'),
@@ -628,8 +673,10 @@ function dayDone(d) {
 }
 
 // ---- How long: asked when a break, meeting or learning starts ----
-const LENGTHS = { break: [10, 15, 30, 45, 60], meeting: [15, 30, 45, 60, 90], learning: [15, 30, 60, 90, 120] };
+const NAMAZ = 'Namaz';
+const LENGTHS = { break: [10, 15, 30, 45, 60], meeting: [15, 30, 45, 60, 90], learning: [15, 30, 60, 90, 120], namaz: [10, 15, 20, 30] };
 const LENGTH_HINT = {
+  namaz: 'A short break of its own: it isn\'t taken from your shift\'s break time. You get a reminder when it is up.',
   break: 'You get a reminder when it is up. Time over is noted in your day log.',
   meeting: 'You get a reminder at the end. If it runs longer, the extra time is noted.',
   learning: 'You get a reminder at the end. If it runs longer, the extra time is noted.'
@@ -639,15 +686,19 @@ const LENGTH_HINT = {
 function lengthSheet(type) {
   const d = getDay();
   // A break starts on what is left of today's break, when that is one of the choices.
-  const used = (d && d.log || []).filter((b) => b.type === 'break').reduce((s, b) => s + blockMinutes(b, serverNow()), 0);
+  const used = (d && d.log || []).filter((b) => b.type === 'break' && b.note !== NAMAZ).reduce((s, b) => s + blockMinutes(b, serverNow()), 0);
   const me = store.get('me') || {};
   const leftBreak = me.break_minutes ? Math.max(0, Number(me.break_minutes) - Math.round(used)) : 0;
   const options = LENGTHS[type] || [15, 30, 60];
   const start = type === 'break' && options.includes(leftBreak) ? leftBreak : options[1];
   const pick = chips({ label: 'How long?', options: options.map((m) => ({ key: m, label: fmtMin(m) })), value: start });
+  const namaz = type === 'namaz';
   openSheet({
-    title: `Start ${TYPE_LABEL[type].toLowerCase()}`,
+    title: namaz ? 'Start Namaz break' : `Start ${TYPE_LABEL[type].toLowerCase()}`,
     body: [pick.el, h('p', { class: 'small muted' }, LENGTH_HINT[type] || '')],
-    actions: [{ label: 'Cancel' }, { label: 'Start', kind: 'primary', onClick: () => { startBlock(type, null, pick.get()); return true; } }]
+    actions: [{ label: 'Cancel' }, { label: 'Start', kind: 'primary', onClick: () => {
+      if (namaz) startBlock('break', null, pick.get(), NAMAZ); else startBlock(type, null, pick.get());
+      return true;
+    } }]
   });
 }

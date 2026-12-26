@@ -24,9 +24,10 @@
 import * as api from '../api.js';
 import { h, mount, card, empty, toast, icon, chips, openSheet, field } from '../ui.js';
 import { pageHeader } from './shell.js';
-import { fmtHHMM, fmtDate, fmtTime, fmtDay, fmtHours, halfHours, shiftMinutes } from '../fmt.js';
+import { fmtHHMM, fmtDate, fmtTime, fmtDay, fmtHours, halfHours, shiftMinutes, dateKey, addDaysKey } from '../fmt.js';
 import { taskRow, assignSheet, editSheet } from './tasks.js';
 import { GRID } from './morning.js';
+import { myWeekCard } from './progress.js';
 
 const FEEDBACK = { notes: 'Quick notes', one_on_one: '1:1s', both: 'Both' };
 const BLOCK_LABEL = { task: 'Task', meeting: 'Meeting', learning: 'Learning', break: 'Break', other: 'Other' };
@@ -81,6 +82,7 @@ export function renderPerson(container, app, id) {
       figures(data.figures, data.leave),
       notesCard(p),
       dayCard(data.day),
+      myWeekCard(data.my_week, 'Their week'),
       tasksCard(),
       hoursCard(p),
       weekendCard(data.weekend_review),
@@ -183,7 +185,9 @@ export function renderPerson(container, app, id) {
         h('span', { class: 'log-time' }, `${fmtTime(b.start)} – ${b.end ? fmtTime(b.end) : 'now'}`),
         h('span', { class: 'log-what' }, b.type === 'task' ? b.task_title || 'Task' : BLOCK_LABEL[b.type] || b.type,
           b.type === 'task' ? null : h('span', { class: 'pill pill-muted' }, BLOCK_LABEL[b.type] || b.type),
-          b.source === 'auto_closed' ? h('span', { class: 'pill pill-warn' }, 'Closed automatically') : null),
+          b.source === 'auto_closed' ? h('span', { class: 'pill pill-warn' }, 'Closed automatically') : null,
+          b.note === 'Namaz' ? h('span', { class: 'pill' }, 'Namaz') : null,
+          b.idle_stop ? h('span', { class: 'pill pill-warn' }, 'Stopped: no answer to "Still working?"') : null),
         h('span', { class: 'log-dur' }, fmtHours(Math.round(b.minutes / 6) / 10))))))
         : h('p', { class: 'muted' }, 'No time logged.'));
   }
@@ -211,7 +215,9 @@ export function renderPerson(container, app, id) {
   function hoursCard(p) {
     const hrs = p.hours, ch = p.hours_change;
     const editBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => hoursSheet(p) }, icon('edit', 16), 'Edit hours');
-    return card(null, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Working hours and profile'), editBtn),
+    const oneBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => dayHoursSheet(p) }, icon('clock', 16), 'Hours for one day');
+    const days = p.day_hours || [];
+    return card(null, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Working hours and profile'), h('div', { class: 'row-actions' }, oneBtn, editBtn)),
       h('dl', { class: 'facts' },
         h('dt', null, 'Shift'), h('dd', null, `${fmtHHMM(hrs.shift_start)} – ${fmtHHMM(hrs.shift_end)}`),
         h('dt', null, 'Break'), h('dd', null, `${fmtHHMM(hrs.break_start)} (${hrs.break_minutes} min)`),
@@ -220,7 +226,63 @@ export function renderPerson(container, app, id) {
         h('dt', null, 'Feedback'), h('dd', null, FEEDBACK[p.feedback_pref] || '—'),
         p.note_to_manager ? [h('dt', null, 'Told you'), h('dd', null, p.note_to_manager)] : null),
       ch ? h('p', { class: 'notice-warn small card-note' }, icon('clock', 16),
-        h('span', null, `These hours start on ${fmtDay(ch.from)}. Until then: ${fmtHHMM(ch.now.shift_start)} – ${fmtHHMM(ch.now.shift_end)}, ${(ch.now.working_days || []).join(', ')}.`)) : null);
+        h('span', null, `These hours start on ${fmtDay(ch.from)}. Until then: ${fmtHHMM(ch.now.shift_start)} – ${fmtHHMM(ch.now.shift_end)}, ${(ch.now.working_days || []).join(', ')}.`)) : null,
+      // Hours for single days, still to come.
+      days.length ? [h('h3', { class: 'sub-title' }, 'Different hours on one day'),
+        h('ul', { class: 'plain-list' }, days.map((x) => h('li', { class: 'meter-label' },
+          h('span', null, `${fmtDay(x.date)}: ${fmtHHMM(x.shift_start)} – ${fmtHHMM(x.shift_end)} (break ${fmtHHMM(x.break_start)}, ${x.break_minutes} min)`),
+          h('button', { type: 'button', class: 'link-btn', onclick: () => removeDayHours(p, x) }, 'Remove'))))] : null);
+  }
+
+  /** After an hours change: tasks and repeats whose set time is now outside the shift. */
+  function showConflicts(p, list) {
+    if (!list || !list.length) return;
+    openSheet({
+      title: 'Time slots outside the new hours',
+      body: [h('p', { class: 'small muted' }, `${p.name} has ${list.length === 1 ? 'one item' : `${list.length} items`} with a set time outside these hours. Move them in Tasks (Edit) or in their repeats.`),
+        h('ul', { class: 'plain-list' }, list.map((c) => h('li', null, h('strong', null, c.title), h('span', { class: 'muted small' }, ` · ${c.kind === 'repeat' ? 'Repeat' : 'Task'}: ${c.why}`))))],
+      actions: [{ label: 'OK', kind: 'primary' }]
+    });
+  }
+
+  /** Hours for a single day (for example 4 pm to 12 am just tomorrow). */
+  function dayHoursSheet(p) {
+    const hrs = p.hours;
+    const times = halfHours();
+    const sel = (value, label) => h('select', { class: 'input', 'aria-label': label }, times.map((t) => h('option', { value: t, selected: t === value }, fmtHHMM(t))));
+    const today = dateKey(api.serverNow());
+    const date = h('input', { class: 'input', type: 'date', min: today, max: addDaysKey(today, 60), value: addDaysKey(today, 1) });
+    const start = sel(hrs.shift_start, 'Shift start'), end = sel(hrs.shift_end, 'Shift end'), brk = sel(hrs.break_start, 'Break starts');
+    const len = chips({ label: 'Break length', options: [30, 45, 60].map((m) => ({ key: m, label: `${m} min` })), value: hrs.break_minutes });
+    const err = h('p', { class: 'form-error', role: 'alert' });
+    openSheet({
+      title: `${p.name}: hours for one day`,
+      body: [h('p', { class: 'small muted' }, 'Only that day changes: check-in, reminders, the wrap-up and the score follow these hours. Their usual hours stay for every other day.'),
+        field('Day', date), h('div', { class: 'two-col' }, field('Shift start', start), field('Shift end', end)),
+        field('Break starts', brk), len.el, err],
+      actions: [{ label: 'Cancel' }, {
+        label: 'Save', kind: 'primary', onClick: async () => {
+          err.textContent = '';
+          if (!date.value) { err.textContent = 'Please choose the day.'; return false; }
+          try {
+            const r = await api.send('mgrDayHours', { user_id: p.id, date: date.value, shift_start: start.value, shift_end: end.value, break_start: brk.value, break_minutes: len.get() });
+            p.day_hours = r.day_hours;
+            toast(`Saved. ${fmtDay(date.value)}: ${fmtHHMM(start.value)} – ${fmtHHMM(end.value)}.`);
+            draw();
+            showConflicts(p, r.slot_conflicts);
+            return true;
+          } catch (e) { err.textContent = e.message; return false; }
+        }
+      }]
+    });
+  }
+
+  async function removeDayHours(p, x) {
+    try {
+      const r = await api.send('mgrDayHours', { user_id: p.id, date: x.date, remove: true });
+      p.day_hours = r.day_hours; draw();
+      toast(`${fmtDay(x.date)} is back to their usual hours.`);
+    } catch (e) { toast(e.message, 'error'); }
   }
 
   function hoursSheet(p) {
@@ -234,20 +296,24 @@ export function renderPerson(container, app, id) {
     const showLen = () => { const m = shiftMinutes(start.value, end.value); info.textContent = `Shift length: ${Math.floor(m / 60)} h${m % 60 ? ' 30 min' : ''}.`; };
     start.addEventListener('change', showLen); end.addEventListener('change', showLen); showLen();
     const err = h('p', { class: 'form-error', role: 'alert' });
+    const today = dateKey(api.serverNow());
+    const from = h('input', { class: 'input', type: 'date', min: today, max: addDaysKey(today, 90), value: addDaysKey(today, 1) });
     openSheet({
       title: `${p.name}'s working hours`,
-      body: [h('p', { class: 'small muted' }, 'New hours start on their next work day. Past days, and scores already worked out, keep the old hours.'),
+      body: [h('p', { class: 'small muted' }, 'Past days, and scores already worked out, keep the old hours. For a change on one day only, use "Hours for one day".'),
         h('div', { class: 'two-col' }, field('Shift start', start), field('Shift end', end)), info,
-        field('Break starts', brk), len.el, days.el, err],
+        field('Break starts', brk), len.el, days.el,
+        field('The new hours start on', from, 'Today works only if they haven\'t started their day yet.'), err],
       actions: [{ label: 'Cancel' }, {
         label: 'Save hours', kind: 'primary', onClick: async () => {
           err.textContent = '';
           try {
             const r = await api.send('mgrSetHours', { user_id: p.id, shift_start: start.value, shift_end: end.value, break_start: brk.value,
-              break_minutes: len.get(), working_days: days.get() });
-            p.hours = r.hours; p.hours_change = r.hours_change;
-            toast(r.hours_change ? `Saved. The new hours start on ${fmtDay(r.hours_change.from)}.` : 'Saved.');
+              break_minutes: len.get(), working_days: days.get(), starts_on: from.value });
+            p.hours = r.hours; p.hours_change = r.hours_change; p.day_hours = r.day_hours || p.day_hours;
+            toast(r.hours_change ? `Saved. The new hours start on ${fmtDay(r.hours_change.from)}.` : 'Saved. The new hours start today.');
             draw();
+            showConflicts(p, r.slot_conflicts);
             return true;
           } catch (e) {
             err.textContent = e.message;

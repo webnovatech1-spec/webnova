@@ -5,13 +5,14 @@
  * change shows the date the new hours start), my leave (days this month
  * and this year, their own only), what
  * the Today screen shows (blocks on and off), goals, reminders, sharing
- * and accent colour, light or dark theme, the weekly AI tip on or off (only
+ * and accent colour, light or dark theme, Nova the planet buddy on or off, the weekly AI tip on or off (only
  * when the manager has tips on), the notes thread, and sign out
  * (which warns first if offline changes are still waiting).
  *
  * Each "Edit" opens the same form as the matching setup step and saves
  * through saveSetupStep (offline-safe queue). The theme applies at once.
  */
+import { announceHistory } from '../announce.js';
 import * as api from '../api.js';
 import { h, mount, card, icon, chips, openSheet, toast } from '../ui.js';
 import { store } from '../store.js';
@@ -20,6 +21,7 @@ import { fmtHHMM, fmtDay } from '../fmt.js';
 import { notesSheet } from './sheets.js';
 import { STEP_FORMS } from './setup.js';
 import { pushCard } from '../push.js';
+import { buddySwitch } from '../mascot.js';
 
 const SHARE = { board: 'The team board', manager: 'Only my manager' };
 const FEEDBACK = { notes: 'Quick notes', one_on_one: '1:1s', both: 'Both' };
@@ -62,6 +64,8 @@ export function renderMe(app) {
         h('dt', null, 'Working days'), h('dd', null, list(u.working_days))),
       u.hours_change ? h('p', { class: 'notice-warn small card-note' }, icon('clock', 16), h('span', null,
         `These hours start on ${fmtDay(u.hours_change.from)}. Until then: ${fmtHHMM(u.hours_change.now.shift_start)} – ${fmtHHMM(u.hours_change.now.shift_end)}, ${list(u.hours_change.now.working_days)}.`)) : null,
+      (u.day_hours || []).map((x) => h('p', { class: 'notice-warn small card-note' }, icon('clock', 16),
+        h('span', null, `On ${fmtDay(x.date)} only: ${fmtHHMM(x.shift_start)} – ${fmtHHMM(x.shift_end)}, break ${fmtHHMM(x.break_start)} (${x.break_minutes} min).`))),
       h('p', { class: 'small muted' }, 'Ask your manager if your hours change.')),
     leaveCard(),
     card(null, head('My Today screen', 4),
@@ -88,11 +92,12 @@ export function renderMe(app) {
         h('dt', null, 'Feedback'), h('dd', null, FEEDBACK[u.feedback_pref] || '—'),
         h('dt', null, 'Note to manager'), h('dd', null, u.note_to_manager || '—'),
         h('dt', null, 'Accent colour'), h('dd', null, accent ? h('span', null, h('span', { class: 'swatch-dot inline-dot', style: { background: accent.hex }, 'aria-hidden': 'true' }), ' ', accent.label) : '—'))),
-    card('Appearance', theme.el),
+    card('Appearance', theme.el, buddySwitch(app)),
     opt.ai_tips ? tipsCard(app) : null,
     card('Notes',
       h('p', { class: 'muted' }, 'Your private thread with your manager. Only the two of you see it.'),
       h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => notesSheet() }, icon('note', 18), 'Notes with your manager'))),
+    announceHistory(), // announce.js: the last 10 announcements
     card('Account',
       h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => app.signOut() }, icon('signout', 18), 'Sign out'))));
 }

@@ -9,6 +9,8 @@
  *
  * Phone: bottom tab bar. Desktop (≥ 900px): left sidebar, content up to
  * about 1000px. All motion is off under reduced-motion settings.
+ * 1.12 (end of file): Nova the planet buddy and the AI chat. The look itself
+ * stays the clean 1.10 one (solid panels, violet buttons).
  */
 
 /* ---- Tokens ------------------------------------------------------------------ */
@@ -27,6 +29,9 @@
   --warn-bg: #fff3d6;
   --warn-ink: #6b4a00;
   --brand: #7c3aed;       /* electric violet: 5.7:1 on white */
+  --brand-hover: #6d28d9; /* a step darker, for hover */
+  --brand-tint: rgba(124, 58, 237, .10); /* soft violet behind ghost buttons on hover */
+  --on-brand: #ffffff;
   --spark: #0891b2;       /* deep cyan */
   --accent: #7c3aed;
   --on-accent: #ffffff;
@@ -45,14 +50,14 @@
   :root:not([data-theme='light']) {
     --bg: #0d0822; --panel: #181133; --panel-2: #241b47; --ink: #f2f0fa; --ink-2: #bdb7d8;
     --line: #372d5f; --alarm: #ff6b5e; --warn-bg: #3b3115; --warn-ink: #ffd98a; --focus: #a78bfa;
-    --brand: #8b5cf6; --spark: #22d3ee;
+    --brand: #8b5cf6; --spark: #22d3ee; --brand-hover: #7c3aed; --brand-tint: rgba(139, 92, 246, .18);
     --shadow: 0 1px 2px rgba(0, 0, 0, .35); color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
   --bg: #0d0822; --panel: #181133; --panel-2: #241b47; --ink: #f2f0fa; --ink-2: #bdb7d8;
   --line: #372d5f; --alarm: #ff6b5e; --warn-bg: #3b3115; --warn-ink: #ffd98a; --focus: #a78bfa;
-  --brand: #8b5cf6; --spark: #22d3ee;
+  --brand: #8b5cf6; --spark: #22d3ee; --brand-hover: #7c3aed; --brand-tint: rgba(139, 92, 246, .18);
   --shadow: 0 1px 2px rgba(0, 0, 0, .35); color-scheme: dark;
 }
 
@@ -676,3 +681,594 @@ a.menu-item .pill { margin-left: auto; }
 .hours-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
 .link-btn { background: none; border: 0; padding: 4px 2px; color: var(--brand); text-decoration: underline; cursor: pointer; font: inherit; }
 .wrap-task .seg { flex-wrap: wrap; }
+
+/* ---- Brand buttons and hover (1.10) -------------------------------------------------------
+   Every button wears Web Nova's violet: the main action is filled violet,
+   the others are outlined and turn violet on hover. Selected chips and
+   choices are violet too. Red stays only for delete-type actions.
+   Hover only where a mouse can hover (phones get the pressed look instead). */
+.btn, .chip, .seg-btn, .energy-btn, .icon-btn, .menu-item, .fab, .link-btn, .btn-link, .pick, .log-row {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .1s ease;
+}
+.btn-primary, .btn-accent { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+.chip-on, .seg-btn.on, .energy-btn.on { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+.btn-link, .link-btn { color: var(--brand); }
+.fab { background: var(--brand); color: var(--on-brand); box-shadow: 0 4px 16px rgba(124, 58, 237, .35); }
+.btn:active:not(:disabled), .chip:active, .seg-btn:active, .energy-btn:active, .fab:active { transform: scale(.97); }
+
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled), .btn-accent:hover:not(:disabled) { background: var(--brand-hover); border-color: var(--brand-hover); box-shadow: 0 4px 14px rgba(124, 58, 237, .30); }
+  .btn:not(.btn-primary):not(.btn-accent):not(.btn-danger):not(.btn-danger-ghost):not(.btn-link):not(.btn-light):hover:not(:disabled) {
+    background: var(--brand-tint); border-color: var(--brand); color: var(--brand);
+  }
+  .btn-danger:hover:not(:disabled) { filter: brightness(.92); }
+  .btn-danger-ghost:hover:not(:disabled) { background: rgba(216, 31, 20, .08); }
+  .btn-light:hover:not(:disabled) { background: #f3f1f9; }
+  .btn-link:hover, .link-btn:hover { color: var(--brand-hover); text-decoration-thickness: 2px; }
+  .chip:not(.chip-on):hover { border-color: var(--brand); color: var(--brand); background: var(--brand-tint); }
+  .chip-on:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+  .seg-btn:not(.on):hover { color: var(--brand); background: var(--brand-tint); }
+  .energy-btn:not(.on):hover { border-color: var(--brand); color: var(--brand); }
+  .icon-btn:hover { background: var(--brand-tint); color: var(--brand); }
+  .menu-item:hover, .pick:hover, .log-row:hover { background: var(--brand-tint); }
+  .fab:hover { box-shadow: 0 6px 20px rgba(124, 58, 237, .35); transform: translateY(-1px); }
+}
+
+/* ---- 1.11: Progress tip, "Still working?", Stop timer, custom estimate ---- */
+.tip-box { margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--brand-tint); border-left: 3px solid var(--brand); }
+.tip-box p { margin: 0; }
+.tip-box p + p { margin-top: 4px; }
+.still-ask { margin: 12px 0; padding: 12px; border-radius: 12px; border: 2px solid var(--brand); background: var(--brand-tint); }
+.still-ask p { margin: 0 0 6px; }
+.btn-stop { color: var(--alert, #c0392b); }
+@media (hover: hover) { .btn-stop:hover { border-color: var(--alert, #c0392b); } }
+.row-inline { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.row-inline .input-num { max-width: 120px; }
+
+/* ---- 1.12: Premium finish ---------------------------------------------------------------
+   Same layout and colours, finished with care: a soft violet and cyan glow
+   behind the page, crisp cards with a hairline edge and layered shadows,
+   frosted tab menu, and violet buttons with a gentle top light. */
+:root {
+  --bg: #f6f5fb; --panel-2: #f3f1fa; --line: #e2dfee;
+  --edge: rgba(18, 11, 46, .07);
+  --radius: 16px; --radius-sm: 11px;
+  --shadow: 0 1px 2px rgba(18, 11, 46, .04), 0 2px 8px -2px rgba(18, 11, 46, .05), 0 16px 32px -16px rgba(18, 11, 46, .12);
+  --glow-a: rgba(124, 58, 237, .11); --glow-b: rgba(34, 211, 238, .08);
+  --card-bg: var(--panel);
+  --nav-bg: rgba(255, 255, 255, .78);
+  --btn2-bg: #ffffff; --btn2-sh: 0 1px 2px rgba(18, 11, 46, .06);
+  --hero-bg: radial-gradient(520px 240px at 100% 0%, rgba(34, 211, 238, .16), transparent 70%),
+    radial-gradient(640px 300px at 0% 0%, rgba(124, 58, 237, .13), transparent 70%), linear-gradient(160deg, #ffffff 0%, #f8f5ff 100%);
+  --hero-edge: rgba(124, 58, 237, .16);
+  --speck: rgba(124, 58, 237, .28);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #09061a; --panel: #140e2c; --panel-2: #1d1640; --line: #2b2350; --edge: rgba(255, 255, 255, .07);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 18px 40px -18px rgba(0, 0, 0, .7);
+    --glow-a: rgba(124, 58, 237, .26); --glow-b: rgba(34, 211, 238, .08);
+    --card-bg: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, 0) 120px), #140e2c;
+    --nav-bg: rgba(14, 9, 32, .78);
+    --btn2-bg: rgba(255, 255, 255, .04); --btn2-sh: inset 0 1px 0 rgba(255, 255, 255, .04);
+    --hero-bg: radial-gradient(520px 260px at 100% 0%, rgba(34, 211, 238, .17), transparent 70%),
+      radial-gradient(680px 320px at 0% 0%, rgba(139, 92, 246, .38), transparent 70%), linear-gradient(160deg, #1c1342 0%, #120c2a 100%);
+    --hero-edge: rgba(167, 139, 250, .22);
+    --speck: rgba(255, 255, 255, .55);
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #09061a; --panel: #140e2c; --panel-2: #1d1640; --line: #2b2350; --edge: rgba(255, 255, 255, .07);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 18px 40px -18px rgba(0, 0, 0, .7);
+  --glow-a: rgba(124, 58, 237, .26); --glow-b: rgba(34, 211, 238, .08);
+  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, 0) 120px), #140e2c;
+  --nav-bg: rgba(14, 9, 32, .78);
+  --btn2-bg: rgba(255, 255, 255, .04); --btn2-sh: inset 0 1px 0 rgba(255, 255, 255, .04);
+  --hero-bg: radial-gradient(520px 260px at 100% 0%, rgba(34, 211, 238, .17), transparent 70%),
+    radial-gradient(680px 320px at 0% 0%, rgba(139, 92, 246, .38), transparent 70%), linear-gradient(160deg, #1c1342 0%, #120c2a 100%);
+  --hero-edge: rgba(167, 139, 250, .22);
+  --speck: rgba(255, 255, 255, .55);
+}
+body {
+  background: radial-gradient(1200px 600px at 8% -12%, var(--glow-a), transparent 62%),
+    radial-gradient(900px 520px at 100% -8%, var(--glow-b), transparent 58%), var(--bg);
+  background-attachment: fixed;
+}
+.card { background: var(--card-bg); border: 1px solid var(--edge); box-shadow: var(--shadow); }
+.sheet { border: 1px solid var(--edge); box-shadow: 0 24px 60px -20px rgba(18, 11, 46, .35); }
+.nav { background: var(--nav-bg); -webkit-backdrop-filter: saturate(160%) blur(16px); backdrop-filter: saturate(160%) blur(16px); border-color: var(--edge); }
+.nav-link.active { color: var(--brand); }
+.nav-link.active::before { background: linear-gradient(90deg, #8b5cf6, #22d3ee); }
+@media (min-width: 900px) {
+  .nav-link.active { background: var(--brand-tint); }
+  .nav-link.active::before { background: linear-gradient(180deg, #8b5cf6, #22d3ee); }
+}
+:root[data-theme='dark'] .nav-link.active { color: #e9e3ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .nav-link.active { color: #e9e3ff; } }
+
+/* Buttons: violet with a gentle top light; the others crisp and quiet. */
+.btn-primary, .btn-accent, .chip-on, .seg-btn.on, .energy-btn.on {
+  background: linear-gradient(180deg, #9166f8 0%, #7c3aed 100%); border-color: #7436ea; color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 1px 2px rgba(76, 29, 149, .25), 0 6px 16px -8px rgba(124, 58, 237, .6);
+}
+.fab { background: linear-gradient(180deg, #9166f8 0%, #7c3aed 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 10px 26px -8px rgba(124, 58, 237, .7); }
+.btn-ghost, .btn:not(.btn-primary):not(.btn-accent):not(.btn-danger):not(.btn-danger-ghost):not(.btn-link):not(.btn-light) {
+  background: var(--btn2-bg); border-color: var(--line); box-shadow: var(--btn2-sh);
+}
+.chip:not(.chip-on) { background: var(--btn2-bg); }
+.input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-tint); outline: none; }
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled), .btn-accent:hover:not(:disabled), .chip-on:hover {
+    background: linear-gradient(180deg, #9d78fa 0%, #7c3aed 100%); border-color: #7436ea;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 2px 4px rgba(76, 29, 149, .25), 0 10px 22px -8px rgba(124, 58, 237, .7);
+    transform: translateY(-1px);
+  }
+}
+
+/* ---- 1.12: Depth and polish ---------------------------------------------------------------
+   One finishing layer over the whole app (light and dark):
+   - the page: a soft aurora of violet, cyan and a little pink behind everything;
+   - cards and figure tiles: lit from the top (a fine inner highlight) with a
+     violet-tinted shadow, so they sit just above the page;
+   - buttons: raised and glossy, they press down when tapped;
+   - inputs: slightly sunken; menus: a glassy panel with a lit active item;
+   - progress bars and switches: the violet-to-cyan brand gradient.
+   Colours only come from the tokens below, so both themes stay in step. */
+:root {
+  --aurora: radial-gradient(1100px 620px at 0% -10%, rgba(124, 58, 237, .14), transparent 60%),
+    radial-gradient(900px 560px at 100% -6%, rgba(34, 211, 238, .12), transparent 58%),
+    radial-gradient(800px 600px at 60% 110%, rgba(236, 72, 153, .06), transparent 60%);
+  --card-surface: linear-gradient(180deg, #ffffff 0%, #fcfbff 100%);
+  --card-edge: rgba(30, 16, 80, .07);
+  --depth: inset 0 1px 0 rgba(255, 255, 255, .9), 0 1px 1px rgba(18, 11, 46, .03), 0 4px 12px -6px rgba(18, 11, 46, .08), 0 24px 44px -26px rgba(76, 29, 149, .26);
+  --depth-hover: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 4px rgba(18, 11, 46, .05), 0 10px 20px -8px rgba(18, 11, 46, .10), 0 30px 54px -26px rgba(76, 29, 149, .34);
+  --raise-bg: linear-gradient(180deg, #ffffff 0%, #f6f4fc 100%);
+  --raise-sh: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(30, 16, 80, .06), 0 1px 2px rgba(18, 11, 46, .07), 0 4px 10px -6px rgba(18, 11, 46, .12);
+  --sunk-bg: #ffffff;
+  --sunk-sh: inset 0 1px 2px rgba(18, 11, 46, .06);
+  --menu-bg: linear-gradient(180deg, rgba(255, 255, 255, .86), rgba(249, 247, 255, .78));
+  --menu-on: linear-gradient(90deg, rgba(139, 92, 246, .16), rgba(34, 211, 238, .07));
+  --menu-on-edge: rgba(124, 58, 237, .14);
+  --title-ink: linear-gradient(92deg, #120b2e 0%, #3b1a86 100%);
+  --track: #ebe8f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --aurora: radial-gradient(1100px 640px at 0% -12%, rgba(124, 58, 237, .30), transparent 60%),
+      radial-gradient(900px 560px at 100% -8%, rgba(34, 211, 238, .11), transparent 58%),
+      radial-gradient(800px 600px at 60% 112%, rgba(236, 72, 153, .08), transparent 60%);
+    --card-surface: linear-gradient(180deg, rgba(255, 255, 255, .055) 0%, rgba(255, 255, 255, .015) 100%), #120c28;
+    --card-edge: rgba(255, 255, 255, .075);
+    --depth: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .4), 0 26px 50px -26px rgba(0, 0, 0, .85);
+    --depth-hover: inset 0 1px 0 rgba(255, 255, 255, .09), 0 2px 4px rgba(0, 0, 0, .45), 0 30px 60px -24px rgba(0, 0, 0, .9), 0 0 0 1px rgba(139, 92, 246, .18);
+    --raise-bg: linear-gradient(180deg, rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .03) 100%);
+    --raise-sh: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 -1px 0 rgba(0, 0, 0, .25), 0 2px 6px -2px rgba(0, 0, 0, .5);
+    --sunk-bg: rgba(0, 0, 0, .22);
+    --sunk-sh: inset 0 1px 3px rgba(0, 0, 0, .35);
+    --menu-bg: linear-gradient(180deg, rgba(20, 13, 44, .82), rgba(12, 8, 28, .78));
+    --menu-on: linear-gradient(90deg, rgba(139, 92, 246, .26), rgba(34, 211, 238, .08));
+    --menu-on-edge: rgba(167, 139, 250, .22);
+    --title-ink: linear-gradient(92deg, #ffffff 0%, #d8ccff 100%);
+    --track: rgba(255, 255, 255, .08);
+  }
+}
+:root[data-theme='dark'] {
+  --aurora: radial-gradient(1100px 640px at 0% -12%, rgba(124, 58, 237, .30), transparent 60%),
+    radial-gradient(900px 560px at 100% -8%, rgba(34, 211, 238, .11), transparent 58%),
+    radial-gradient(800px 600px at 60% 112%, rgba(236, 72, 153, .08), transparent 60%);
+  --card-surface: linear-gradient(180deg, rgba(255, 255, 255, .055) 0%, rgba(255, 255, 255, .015) 100%), #120c28;
+  --card-edge: rgba(255, 255, 255, .075);
+  --depth: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .4), 0 26px 50px -26px rgba(0, 0, 0, .85);
+  --depth-hover: inset 0 1px 0 rgba(255, 255, 255, .09), 0 2px 4px rgba(0, 0, 0, .45), 0 30px 60px -24px rgba(0, 0, 0, .9), 0 0 0 1px rgba(139, 92, 246, .18);
+  --raise-bg: linear-gradient(180deg, rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .03) 100%);
+  --raise-sh: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 -1px 0 rgba(0, 0, 0, .25), 0 2px 6px -2px rgba(0, 0, 0, .5);
+  --sunk-bg: rgba(0, 0, 0, .22);
+  --sunk-sh: inset 0 1px 3px rgba(0, 0, 0, .35);
+  --menu-bg: linear-gradient(180deg, rgba(20, 13, 44, .82), rgba(12, 8, 28, .78));
+  --menu-on: linear-gradient(90deg, rgba(139, 92, 246, .26), rgba(34, 211, 238, .08));
+  --menu-on-edge: rgba(167, 139, 250, .22);
+  --title-ink: linear-gradient(92deg, #ffffff 0%, #d8ccff 100%);
+  --track: rgba(255, 255, 255, .08);
+}
+body { background: var(--aurora), var(--bg); background-attachment: fixed; }
+::selection { background: rgba(139, 92, 246, .28); }
+
+/* Page titles: a quiet ink gradient. */
+.page-title { background: var(--title-ink); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* Cards, figure tiles, the sheet. */
+.card, .fig, .sheet, .auth-card { background: var(--card-surface); border-color: var(--card-edge); box-shadow: var(--depth); }
+.fig { transition: box-shadow .2s ease, transform .2s ease; }
+a.fig:hover, .fig-link:hover { box-shadow: var(--depth-hover); transform: translateY(-2px); }
+.backdrop { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+/* Buttons: raised and glossy; they press down. */
+.btn-primary, .btn-accent, .chip-on, .seg-btn.on, .energy-btn.on, .fab {
+  background: linear-gradient(180deg, #a17dff 0%, #7c3aed 55%, #6d2ee6 100%); border-color: #6a2be0; color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), inset 0 -2px 0 rgba(46, 12, 120, .28), 0 1px 2px rgba(76, 29, 149, .3), 0 10px 22px -10px rgba(124, 58, 237, .8);
+  text-shadow: 0 1px 0 rgba(46, 12, 120, .25);
+}
+.fab { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), inset 0 -3px 0 rgba(46, 12, 120, .3), 0 14px 30px -10px rgba(124, 58, 237, .85); }
+.btn-ghost, .btn:not(.btn-primary):not(.btn-accent):not(.btn-danger):not(.btn-danger-ghost):not(.btn-link):not(.btn-light), .chip:not(.chip-on) {
+  background: var(--raise-bg); border-color: var(--card-edge); box-shadow: var(--raise-sh);
+}
+.btn, .chip, .fab, .seg-btn, .energy-btn { transition: transform .12s ease, box-shadow .2s ease, background .2s ease; }
+.btn:active:not(:disabled), .chip:active, .fab:active, .seg-btn:active, .energy-btn:active { transform: translateY(1px) scale(.99); }
+.btn-primary:active:not(:disabled), .fab:active { box-shadow: inset 0 2px 4px rgba(46, 12, 120, .35), 0 2px 6px -2px rgba(124, 58, 237, .6); }
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled), .btn-accent:hover:not(:disabled), .chip-on:hover, .fab:hover {
+    background: linear-gradient(180deg, #ad8cff 0%, #8247f0 55%, #7030ea 100%); transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 -2px 0 rgba(46, 12, 120, .28), 0 2px 4px rgba(76, 29, 149, .3), 0 14px 28px -10px rgba(124, 58, 237, .9);
+  }
+  .btn-ghost:hover:not(:disabled), .btn:not(.btn-primary):not(.btn-accent):not(.btn-danger):not(.btn-danger-ghost):not(.btn-link):not(.btn-light):hover:not(:disabled), .chip:not(.chip-on):hover {
+    border-color: var(--menu-on-edge); transform: translateY(-1px);
+  }
+}
+.btn:disabled { box-shadow: none; text-shadow: none; transform: none; }
+
+/* Inputs: slightly sunken; a clear violet ring when in use. */
+.input { background: var(--sunk-bg); box-shadow: var(--sunk-sh); }
+.input:focus { border-color: var(--brand); box-shadow: var(--sunk-sh), 0 0 0 3px rgba(139, 92, 246, .25); }
+:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
+
+/* Menu: glassy panel; the active item is lit with the brand gradient. */
+.nav { background: var(--menu-bg); }
+.nav-link.active { background: var(--menu-on); box-shadow: inset 0 0 0 1px var(--menu-on-edge); }
+@media (max-width: 899px) {
+  .nav { box-shadow: 0 -10px 30px -18px rgba(18, 11, 46, .35); }
+  .nav-link.active { background: none; box-shadow: none; }
+  .nav-link.active svg { filter: drop-shadow(0 4px 8px rgba(124, 58, 237, .45)); }
+}
+
+/* Progress bars, switches and badges: the brand gradient. */
+.meter-bar, .load-track { background: var(--track); }
+.meter:not(.meter-alert) .meter-fill, .load-fill:not([class*='alert']) { background-image: linear-gradient(90deg, #8b5cf6, #22d3ee); }
+.switch-input:checked + .switch-track { background: linear-gradient(90deg, #8b5cf6, #7c3aed); box-shadow: inset 0 1px 2px rgba(46, 12, 120, .35); }
+.badge { background: linear-gradient(180deg, #f2554b, #d81f14); box-shadow: 0 2px 6px -1px rgba(216, 31, 20, .55), inset 0 1px 0 rgba(255, 255, 255, .3); }
+
+/* Toasts: a dark glass pill. */
+.toast { background: rgba(18, 11, 46, .9); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: 0 18px 40px -12px rgba(18, 11, 46, .55), inset 0 1px 0 rgba(255, 255, 255, .08); }
+
+/* Thin, quiet scrollbars. */
+* { scrollbar-width: thin; scrollbar-color: rgba(139, 92, 246, .35) transparent; }
+/* ---- 1.12: One button style everywhere ----------------------------------------------------
+   Buttons, choice chips, section tabs (like Settings → Targets) and switches
+   all share one shape (rounded rectangle), one weight and white text when on.
+   In dark mode the coloured glow under buttons is replaced by a tight, clean shadow. */
+.btn, .chip, .seg-btn, .subnav .chip { border-radius: 12px; font-weight: 600; }
+.seg { border-radius: 15px; }
+.chip-on, .subnav .chip-on, .seg-btn.on, .energy-btn.on, .subnav .chip-on:hover { color: #fff; }
+.chip-on::before { content: none; }
+:root { --btn-lift: 0 1px 2px rgba(76, 29, 149, .28), 0 8px 18px -10px rgba(124, 58, 237, .7);
+  --btn-lift-hover: 0 2px 4px rgba(76, 29, 149, .28), 0 12px 24px -10px rgba(124, 58, 237, .8); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --btn-lift: 0 1px 2px rgba(0, 0, 0, .5), 0 3px 8px -3px rgba(0, 0, 0, .55);
+  --btn-lift-hover: 0 2px 4px rgba(0, 0, 0, .5), 0 6px 14px -4px rgba(0, 0, 0, .6); } }
+:root[data-theme='dark'] { --btn-lift: 0 1px 2px rgba(0, 0, 0, .5), 0 3px 8px -3px rgba(0, 0, 0, .55);
+  --btn-lift-hover: 0 2px 4px rgba(0, 0, 0, .5), 0 6px 14px -4px rgba(0, 0, 0, .6); }
+.btn-primary, .btn-accent, .chip-on, .seg-btn.on, .energy-btn.on {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 -2px 0 rgba(46, 12, 120, .25), var(--btn-lift);
+}
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled), .btn-accent:hover:not(:disabled), .chip-on:hover {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), inset 0 -2px 0 rgba(46, 12, 120, .25), var(--btn-lift-hover);
+  }
+}
+
+/* ---- 1.12: Light/dark switch beside the logo (theme.js; desktop sidebar) ---- */
+.nav-brand { gap: 16px; justify-content: space-between; padding-left: 4px; padding-right: 0; margin-right: -4px; } /* logo a little left, switch a little right */
+.nav-brand .brand-logo img { height: 21px; }
+.theme-toggle { flex: none; width: 36px; height: 36px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  color: var(--ink-2); background: var(--raise-bg); border: 1px solid var(--card-edge); box-shadow: var(--raise-sh); transition: color .15s ease, transform .12s ease; }
+.theme-toggle svg { transition: transform .4s cubic-bezier(.3, 1.4, .5, 1); }
+@media (hover: hover) { .theme-toggle:hover { color: var(--brand); } .theme-toggle:hover svg { transform: rotate(-20deg); } }
+.theme-toggle:active { transform: translateY(1px); }
+
+/* ---- 1.12: Morning board figures: bigger tiles, 4 per row on a computer (2 rows of 4) ---- */
+.fig { display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; border-radius: 14px; }
+@media (min-width: 900px) {
+  .figs, .figs-5 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .figs .fig { padding: 18px 20px; min-height: 124px; }
+  .figs .fig-label { font-size: 14px; }
+  .figs .fig-value { font-size: 36px; margin: 4px 0 2px; }
+  .figs .fig-sub { font-size: 13.5px; }
+}
+
+/* ---- 1.12: Nova, the planet buddy (mascot.js) ---------------------------------------------
+   Today: the greeting card is Nova's stage. Everything that moves is moved
+   by mascot.js; under "reduce motion" it stands still. */
+.page-header.nova-hero {
+  position: relative; isolation: isolate; align-items: center; min-height: 0; padding: 18px 22px 20px; margin-bottom: 4px;
+  border-radius: 22px; border: 1px solid var(--hero-edge); background: var(--hero-bg); box-shadow: var(--shadow);
+}
+/* A few tiny stars in the card. */
+.page-header.nova-hero::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: .9;
+  background: radial-gradient(1.6px 1.6px at 58% 18%, var(--speck), transparent 100%), radial-gradient(1.2px 1.2px at 71% 42%, var(--speck), transparent 100%),
+    radial-gradient(1.8px 1.8px at 86% 22%, var(--speck), transparent 100%), radial-gradient(1.2px 1.2px at 64% 70%, var(--speck), transparent 100%),
+    radial-gradient(1.4px 1.4px at 93% 58%, var(--speck), transparent 100%), radial-gradient(1.2px 1.2px at 40% 84%, var(--speck), transparent 100%),
+    radial-gradient(1.4px 1.4px at 78% 84%, var(--speck), transparent 100%);
+}
+/* Nova's floor: a soft line of light along the bottom of the card. */
+.page-header.nova-hero::after {
+  content: ''; position: absolute; left: 24px; right: 24px; bottom: 8px; height: 1px; z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--hero-edge) 30%, var(--hero-edge) 70%, transparent);
+}
+.page-header.nova-hero.nova-band { padding-bottom: 80px; }
+.nova-home { position: absolute; inset: 0; pointer-events: none; }
+.nova-stage { position: absolute; inset: 0; }
+.nova-home .nova-ask { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); pointer-events: auto; z-index: 3; }
+.nova-band .nova-home .nova-ask { top: auto; bottom: 14px; transform: none; }
+.nv { position: absolute; left: 0; top: 0; z-index: 2; padding: 0; margin: 0; border: 0; background: none; line-height: 0; cursor: grab;
+  pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; border-radius: 40%; will-change: transform; }
+.nv:active { cursor: grabbing; }
+.nv .nova-svg { width: 100%; height: 100%; overflow: visible; }
+.nova-svg { overflow: visible; display: block; }
+/* Speech: two small dots, then the words. A thought has a dotted edge. */
+.nv-say { position: absolute; left: 0; top: 0; z-index: 4; width: max-content; max-width: 240px; pointer-events: none;
+  background: #fff; color: #120b2e; border-radius: 16px; padding: 8px 13px; font-size: 14px; font-weight: 600; line-height: 1.35;
+  box-shadow: 0 1px 2px rgba(18, 11, 46, .08), 0 10px 24px -10px rgba(18, 11, 46, .35); }
+.nv-say.nv-think { background: #f4f1ff; border: 1.5px dashed rgba(124, 58, 237, .45); font-weight: 500; font-style: italic; }
+.nv-pop { animation: nv-pop .26s cubic-bezier(.3, 1.5, .5, 1); }
+@keyframes nv-pop { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+.nv-words { display: block; min-height: 1.35em; }
+.nv-dot { position: absolute; left: 0; top: 0; z-index: 4; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; pointer-events: none;
+  box-shadow: 0 1px 3px rgba(18, 11, 46, .25); }
+.nv-dot2 { width: 9px; height: 9px; margin: -4.5px; }
+/* Sleep and dizziness. */
+.nv-zz { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; font-weight: 800; color: var(--brand); }
+.nv-zz i { position: absolute; font-style: normal; opacity: 0; animation: nv-zz 2.4s ease-out infinite; animation-delay: calc(var(--n, 0) * .8s); }
+.nv-zz i:nth-child(1) { font-size: 12px; } .nv-zz i:nth-child(2) { font-size: 15px; --n: 1; } .nv-zz i:nth-child(3) { font-size: 19px; --n: 2; }
+@keyframes nv-zz { 0% { opacity: 0; transform: translate(0, 0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(18px, -30px); } }
+.nv-stars { position: absolute; left: 0; top: 0; z-index: 3; width: 0; height: 0; pointer-events: none; }
+.nv-stars i { position: absolute; width: 10px; height: 10px; margin: -5px; background: #fbbf24; animation: nv-orbit 1s linear infinite;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+.nv-stars i:nth-child(2) { animation-delay: -.33s; background: #67e8f9; } .nv-stars i:nth-child(3) { animation-delay: -.66s; }
+@keyframes nv-orbit { from { transform: rotate(0deg) translateX(24px) rotate(0deg) scaleY(.6); } to { transform: rotate(360deg) translateX(24px) rotate(-360deg) scaleY(.6); } }
+/* Sparkles and hearts that fly off. */
+.nv-fx { position: absolute; z-index: 3; width: 8px; height: 8px; margin: -4px; border-radius: 50%; pointer-events: none;
+  transform: rotate(var(--a)) translateY(0); animation: nv-fx .9s ease-out forwards; }
+.nv-spark { background: radial-gradient(circle, #fff 0 30%, #22d3ee 60%, transparent 72%); }
+.nv-spark:nth-child(odd) { background: radial-gradient(circle, #fff 0 30%, #a78bfa 60%, transparent 72%); }
+.nv-heart { width: auto; height: auto; margin: -8px; color: #ff6fa5; font-size: 15px; line-height: 1; border-radius: 0; }
+@keyframes nv-fx { from { transform: rotate(var(--a)) translateY(0) scale(1); opacity: 1; } to { transform: rotate(var(--a)) translateY(calc(-1 * var(--d))) scale(.4); opacity: 0; } }
+@media (max-width: 640px) {
+  .page-header.nova-hero { padding: 16px 16px 76px; border-radius: 18px; }
+  .nova-band .nova-home .nova-ask { right: 14px; bottom: 12px; }
+  .nv-say { max-width: min(220px, 62vw); font-size: 13px; }
+}
+
+/* Other tabs: a larger Nova at the bottom left (under the tab menu on a computer). */
+.nova-corner { position: fixed; z-index: 29; left: 12px; bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.2; border: 0; background: none; cursor: pointer;
+  border-radius: 18px; padding: 4px 4px 6px; -webkit-tap-highlight-color: transparent; }
+.nova-corner-pic { position: relative; display: block; line-height: 0; }
+.nova-corner .nova-svg { width: 92px; height: auto; }
+.nova-corner .nv-zz { left: 62%; top: 4%; }
+.nova-caption { font-size: 13px; font-weight: 600; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px;
+  box-shadow: var(--btn2-sh); }
+@media (max-width: 899px) {
+  .nova-corner { left: 16px; width: 64px; height: 64px; padding: 0; justify-content: center; border-radius: 50%;
+    background: var(--panel); border: 1px solid var(--edge); box-shadow: 0 8px 22px -8px rgba(18, 11, 46, .4); }
+  .nova-corner .nova-svg { width: 54px; }
+  .nova-corner .nova-caption { display: none; }
+}
+/* Computer: under the tab menu, lined up with the menu's icons on the left (not centred). */
+@media (min-width: 900px) { .nova-corner { left: 14px; width: auto; bottom: 18px; } }
+@media (hover: hover) { .nova-corner:hover .nova-caption { color: var(--brand); border-color: var(--brand); } }
+.nova-hint { position: absolute; left: calc(100% - 6px); bottom: 62%; white-space: nowrap; line-height: 1.3;
+  background: #fff; color: #120b2e; font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 14px;
+  box-shadow: 0 10px 24px -10px rgba(18, 11, 46, .4); animation: nova-hint 4.2s ease forwards; pointer-events: none; }
+@media (min-width: 900px) { .nova-hint { left: calc(50% + 50px); } }
+@keyframes nova-hint { 0% { opacity: 0; } 10%, 85% { opacity: 1; } 100% { opacity: 0; } }
+/* ---- 1.12: Announcements (announce.js) ---------------------------------------------------
+   Team members: one slim card above every screen, a row per announcement,
+   with a thin violet-to-cyan edge. Important rows get an amber accent and a
+   small "Important" label. The manager's card on the Morning board uses the
+   same rows, plus who it went to and a "Seen by" meter. */
+.announce { margin-bottom: 16px; border-radius: 16px; border: 1px solid transparent; overflow: hidden;
+  background: linear-gradient(var(--panel), var(--panel)) padding-box,
+    linear-gradient(100deg, rgba(124, 58, 237, .55), rgba(34, 211, 238, .45)) border-box;
+  box-shadow: var(--shadow); }
+.ann { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 18px;
+  background: linear-gradient(90deg, rgba(124, 58, 237, .07), transparent 55%); }
+.ann + .ann { border-top: 1px solid var(--line); }
+.ann::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, #8b5cf6, #22d3ee); }
+.ann-important { background: linear-gradient(90deg, rgba(245, 158, 11, .10), transparent 55%); }
+.ann-important::before { background: linear-gradient(180deg, #fbbf24, #f59e0b); }
+.ann-in { animation: ann-in .45s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes ann-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.ann-icon { flex: none; width: 34px; height: 34px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+  color: var(--brand); background: var(--brand-tint); }
+.ann-important .ann-icon { color: #b45309; background: rgba(245, 158, 11, .16); }
+.ann-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ann-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12.5px; color: var(--ink-2); }
+.ann-pill { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 1px 8px; border-radius: 999px;
+  color: #92400e; background: rgba(245, 158, 11, .2); }
+.ann-to { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink); }
+.ann-text { font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ann-actions { flex: none; display: flex; align-items: center; gap: 4px; }
+.ann-later { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 10px;
+  background: none; color: var(--ink-2); font-weight: 600; font-size: 14px; cursor: pointer; }
+.ann-ok { min-height: 36px; padding: 4px 14px; gap: 6px; }
+@media (hover: hover) { .ann-later:hover { background: var(--brand-tint); color: var(--brand); } }
+/* Manager rows: inside the board card. */
+.ann-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.ann-list:has(.ann-empty) { border-style: dashed; }
+.ann-empty { display: flex; align-items: center; gap: 12px; padding: 14px; }
+.ann-seen { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 2px 0; border: 0; background: none;
+  color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ann-meter { width: 64px; height: 5px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.ann-meter i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #8b5cf6, #22d3ee); }
+@media (hover: hover) { .ann-seen:hover { color: var(--brand); } .ann-remove:hover { color: var(--alarm); background: rgba(216, 31, 20, .08); } }
+.ann-who { padding: 10px; border-radius: 12px; background: var(--panel-2); }
+.ann-count { margin-top: -8px; text-align: right; }
+:root[data-theme='dark'] .ann-pill { color: #fcd34d; }
+:root[data-theme='dark'] .ann-important .ann-icon { color: #fbbf24; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .ann-pill { color: #fcd34d; } :root:not([data-theme='light']) .ann-important .ann-icon { color: #fbbf24; } }
+/* Manager: the header button (count pill) and the Announcements page.
+   On a phone the Morning board's header buttons show only their icons, side by side. */
+.page-actions:has(.ann-open) { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 640px) { .page-actions:has(.ann-open) { gap: 8px; } .page-actions:has(.ann-open) .btn { padding-inline: 12px; } .hide-phone { display: none; } }
+.ann-open { gap: 8px; }
+.ann-count-pill { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+.ann-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 26px 16px; border: 1px dashed var(--line); border-radius: 14px;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(124, 58, 237, .10), transparent 60%); }
+.ann-hero-icon { width: 54px; height: 54px; border-radius: 16px; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; color: #fff;
+  background: linear-gradient(135deg, #8b5cf6, #22d3ee); box-shadow: 0 8px 24px rgba(124, 58, 237, .35); }
+.ann-hero-title { font-weight: 700; font-size: 16px; }
+.ann-hero .btn { margin-top: 8px; }
+.ann-past-row { background: none; }
+.ann-past-row::before { opacity: .35; }
+.ann-past-row .ann-icon { opacity: .6; }
+.ann-past-row .ann-text { font-weight: 500; color: var(--ink-2); }
+.ann-seen svg { opacity: .6; }
+/* Me → Announcements (history). */
+.ann-past { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ann-past:last-child { border-bottom: 0; }
+.ann-meta { font-size: 13px; color: var(--ink-2); margin-top: 1px; }
+@media (max-width: 640px) {
+  .ann { flex-wrap: wrap; align-items: flex-start; padding: 12px 12px 10px 16px; }
+  .ann-body { flex-basis: calc(100% - 48px); }
+  .ann:not(.ann-mgr) .ann-actions { width: 100%; justify-content: flex-end; }
+  /* Manager rows: Edit and Remove share the bottom line with Seen by. */
+  .ann-mgr .ann-actions { position: absolute; right: 8px; bottom: 6px; }
+  .ann-mgr .ann-actions .btn { min-height: 32px; padding: 2px 12px; }
+  .ann-mgr .ann-seen { margin-top: 10px; min-height: 32px; }
+  .ann-mgr .ann-body { flex-basis: 100%; padding-left: 46px; margin-top: -40px; }
+  .ann-past-row .ann-actions { width: 100%; justify-content: flex-end; }
+}
+/* The AI chat. */
+.chat-log { display: flex; flex-direction: column; gap: 10px; max-height: min(52vh, 440px); overflow-y: auto; padding: 4px 2px; }
+.chat-msg { display: flex; align-items: flex-end; gap: 8px; max-width: 90%; }
+.chat-me { align-self: flex-end; }
+.chat-text { margin: 0; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-me .chat-text { background: var(--brand); color: var(--on-brand); border-radius: 14px 14px 4px 14px; }
+.chat-nova .chat-text { background: var(--panel-2); border-radius: 14px 14px 14px 4px; }
+.chat-error .chat-text { background: var(--warn-bg); color: var(--warn-ink); }
+.chat-avatar { flex: none; line-height: 0; }
+.chat-row { display: flex; gap: 8px; align-items: flex-end; }
+.chat-input { flex: 1; resize: none; }
+.chat-send { flex: none; width: 48px; padding: 0; }
+.chat-starters .chip { font-size: 14px; }
+.dots { display: inline-flex; gap: 4px; padding: 12px 14px; background: var(--panel-2); border-radius: 14px 14px 14px 4px; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); animation: dot 1s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .15s; }
+.dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 100% { opacity: .3; transform: none; } 50% { opacity: 1; transform: translateY(-3px); } }
+
+/* ---- 1.12: A bigger Nova on the Morning board (the other tabs keep the usual size) ---- */
+.shell[data-tab='board'] .nova-corner .nova-svg { width: 128px; }
+@media (max-width: 899px) {
+  .shell[data-tab='board'] .nova-corner { width: 82px; height: 82px; }
+  .shell[data-tab='board'] .nova-corner .nova-svg { width: 72px; }
+}
+
+/* ---- 1.12: Side menu — richer background, the Web Nova ring, fold to icons only ----------
+   Computer only. The round button on the menu's edge folds it to a slim icon
+   bar (labels show as tooltips) and unfolds it again; the choice stays on
+   this device (shell.js). The big "o" ring of the Web Nova logo sits softly
+   behind the page and at the foot of the menu. */
+:root { --side-bg: radial-gradient(420px 300px at 0% 0%, rgba(139, 92, 246, .13), transparent 70%),
+    radial-gradient(360px 280px at 100% 100%, rgba(34, 211, 238, .08), transparent 70%), linear-gradient(180deg, #ffffff 0%, #f7f4ff 100%);
+  --side-edge: rgba(124, 58, 237, .12); --ring-opacity: .06; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) {
+  --side-bg: radial-gradient(420px 320px at 0% 0%, rgba(139, 92, 246, .30), transparent 70%),
+    radial-gradient(380px 300px at 100% 100%, rgba(34, 211, 238, .10), transparent 70%), linear-gradient(180deg, #1b1242 0%, #110b2c 55%, #0b0720 100%);
+  --side-edge: rgba(167, 139, 250, .14); --ring-opacity: .11; } }
+:root[data-theme='dark'] {
+  --side-bg: radial-gradient(420px 320px at 0% 0%, rgba(139, 92, 246, .30), transparent 70%),
+    radial-gradient(380px 300px at 100% 100%, rgba(34, 211, 238, .10), transparent 70%), linear-gradient(180deg, #1b1242 0%, #110b2c 55%, #0b0720 100%);
+  --side-edge: rgba(167, 139, 250, .14); --ring-opacity: .11; }
+
+/* The ring behind every screen: large, mostly off the right edge, very faint. */
+body::before { content: ''; position: fixed; z-index: -1; pointer-events: none; right: -22vmax; top: 8vh; width: 62vmax; height: 62vmax;
+  background: url('../icons/ring.svg') center / contain no-repeat; opacity: var(--ring-opacity); }
+
+.nav-mark { display: none; }
+.nav-fold { display: none; }
+@media (min-width: 900px) {
+  .nav { background: var(--side-bg); border-right-color: var(--side-edge); overflow: visible; }
+  /* A smaller ring at the foot of the menu, behind Nova. */
+  .nav::after { content: ''; position: absolute; z-index: -1; pointer-events: none; left: -90px; bottom: -110px; width: 300px; height: 300px;
+    background: url('../icons/ring.svg') center / contain no-repeat; opacity: calc(var(--ring-opacity) * 1.4); }
+  .nav { isolation: isolate; }
+  .nav-fold { display: inline-flex; position: absolute; top: 74px; right: -14px; z-index: 31; width: 28px; height: 28px; border-radius: 50%; padding: 0;
+    align-items: center; justify-content: center; cursor: pointer; color: var(--ink-2);
+    background: var(--raise-bg); border: 1px solid var(--side-edge); box-shadow: var(--raise-sh); transition: color .15s ease, transform .25s ease; }
+  .nav-fold svg { transform-origin: 50% 50%; transform-box: fill-box; }
+  @media (hover: hover) { .nav-fold:hover { color: var(--brand); } }
+
+  /* Folded: an icon bar. */
+  .nav-mini .nav { width: 84px; padding: 20px 12px; }
+  .nav-mini .main { margin-left: 84px; }
+  .nav-mini .nav-brand { flex-direction: column; gap: 14px; padding: 4px 0 18px; margin: 0; }
+  .nav-mini .nav-brand .brand-logo { display: none; }
+  .nav-mini .nav-mark { display: block; width: 34px; height: 34px; }
+  .nav-mini .nav-link { justify-content: center; padding: 0; gap: 0; position: relative; }
+  .nav-mini .nav-link .nav-label { display: none; }
+  .nav-mini .nav-link .badge { position: absolute; top: 2px; right: 6px; margin: 0; min-width: 18px; height: 18px; font-size: 11px; }
+  .nav-mini .nav::after { left: -150px; }
+}
+
+/* ---- 1.12: Computer layout — Nova bottom right, Add under the logo, quick actions at the foot ----
+   The floating + is for phones; on a computer the same menu opens from the
+   Add button under the logo. Nova stands in the bottom-right corner (and
+   floats down from the top when you switch tabs, mascot.js). The foot of the
+   side menu holds your profile, the light/dark switch and Sign out. */
+.nav-add, .quick-bar { display: none; }
+@media (min-width: 900px) {
+  .nav { display: flex; flex-direction: column; }
+  .fab { display: none; }
+
+  /* Nova: bottom right, clear of the page (the page gets room at the bottom). */
+  .nova-corner, .nav-mini .nova-corner { left: auto; right: 26px; bottom: 18px; width: auto; }
+  .nova-corner .nova-hint { left: auto; right: calc(50% + 30px); }
+  .main { padding-bottom: 170px; }
+  .nova-dropping { pointer-events: none; }
+  .nova-dropping .nova-caption { opacity: 0; }
+  .nova-caption { transition: opacity .3s ease; }
+
+  /* The foot of the side menu. */
+  .nav::after { bottom: -150px; }
+  .quick-bar { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-top: auto; padding: 12px 4px 2px; border-top: 1px solid var(--side-edge); }
+  .quick-profile { min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px; margin: -6px 0; border-radius: 12px;
+    color: inherit; text-decoration: none; transition: background .15s ease; }
+  @media (hover: hover) { .quick-profile:hover { background: var(--menu-on); } }
+  .quick-avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 700; letter-spacing: .02em; color: #fff; background: linear-gradient(135deg, #8b5cf6, #22d3ee);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 4px 10px -4px rgba(124, 58, 237, .6); }
+  .quick-who { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+  .quick-name { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quick-role { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quick-buttons { display: flex; gap: 8px; }
+  .quick-bar .theme-toggle { flex: 1; width: auto; height: 34px; }
+  @media (hover: hover) { .quick-out:hover { color: var(--alarm); } }
+  .nav-mini .quick-bar { align-items: center; padding: 12px 0 2px; gap: 10px; }
+  .nav-mini .quick-bar .theme-toggle { flex: none; width: 34px; }
+  .nav-mini .quick-who { display: none; }
+  .nav-mini .quick-profile { flex: none; margin: 0; padding: 2px; }
+  .nav-mini .quick-buttons { flex-direction: column; }
+}
+/* A landing line above Nova. */
+.nova-land { animation: nova-land 1.8s ease both; }
+@keyframes nova-land { 0% { opacity: 0; transform: translateY(6px) scale(.8); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---- 1.12: The fold button in the logo row, and the small Add on My tasks (computer) ---- */
+@media (min-width: 900px) {
+  .nav-fold { position: static; flex: none; width: 34px; height: 34px; border-radius: 10px; }
+  .nav-mini .nav-brand { gap: 12px; }
+  .nav-item-add { position: relative; }
+  .nav-item-add .nav-link { padding-right: 46px; }
+  .nav-add { display: inline-flex; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0;
+    align-items: center; justify-content: center; border-radius: 9px; border: 1px solid #6a2be0; cursor: pointer; color: #fff;
+    background: linear-gradient(180deg, #a17dff 0%, #7c3aed 55%, #6d2ee6 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), inset 0 -2px 0 rgba(46, 12, 120, .25), var(--btn-lift); transition: transform .12s ease; }
+  @media (hover: hover) { .nav-add:hover { transform: translateY(-50%) scale(1.08); } }
+  .nav-add:active { transform: translateY(-50%) scale(.95); }
+  .nav-mini .nav-item-add .nav-link { padding-right: 0; }
+  .nav-mini .nav-add { top: -2px; right: -2px; transform: none; width: 22px; height: 22px; border-radius: 7px; }
+  .nav-mini .nav-add svg { width: 13px; height: 13px; }
+  @media (hover: hover) { .nav-mini .nav-add:hover { transform: scale(1.08); } }
+}

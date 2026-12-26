@@ -11,6 +11,7 @@
  *   Member:             #/today, #/progress, #/team, #/me
  *   Manager:            #/board, #/tasks, #/review, #/team, #/settings
  */
+import { setAnnouncements } from './announce.js';
 import * as api from './api.js';
 import { keepPushFresh } from './push.js';
 import { store } from './store.js';
@@ -124,6 +125,8 @@ async function refreshBoot() {
     // Phone notifications (push.js): the public Firebase settings, and how many devices are on.
     store.set('push', d.push || null);
     store.set('pushDevices', d.push_devices || 0);
+    store.set('notify', d.notify || []);
+    if (d.me && !d.me.is_manager) setAnnouncements(d.announcements); // announce.js: the bar at the top
     if (!d.push_devices) store.set('pushToken', null);
     app.setMe(d.me);
     render();

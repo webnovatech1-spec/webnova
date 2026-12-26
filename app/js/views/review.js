@@ -60,7 +60,10 @@ export function renderReview(container, app, onCounts) {
     const hrs = t.estimate_h !== null ? `${fmtHours(t.actual_h)} of ${fmtHours(t.estimate_h)} estimated` : `${fmtHours(t.actual_h)} logged`;
     const bits = [t.person_name, t.project_name, `Done ${fmtDay(t.done_date || t.done_at.slice(0, 10))}` + (t.late ? ` (due ${fmtDay(t.due_date)})` : ''), hrs];
     if (t.rounds) bits.push(`${t.rounds} round${t.rounds === 1 ? '' : 's'} of revisions`);
-    return h('p', { class: 'task-meta' }, bits.filter(Boolean).join(' · '));
+    // Much longer than estimated (twice or more, and at least an hour over): worth a look.
+    const long = t.estimate_h && t.actual_h >= t.estimate_h * 2 && t.actual_h - t.estimate_h >= 1;
+    return h('p', { class: 'task-meta' }, bits.filter(Boolean).join(' · '),
+      long ? h('span', { class: 'pill pill-warn' }, `Took ${Math.round(t.actual_h / t.estimate_h * 10) / 10}× the estimate`) : null);
   }
 
   function reviewItem(t, done) {

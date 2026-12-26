@@ -9,8 +9,11 @@
  *     outcome (up to 140 characters); Blocked needs a reason and a line.
  *  2. One question: what you learned today, plus (on alternate days) the
  *     break question or "Anything exciting to mention?". All optional.
- *  3. Numbers (BD roles only): steppers that start at 0, with yesterday's
- *     number as a small hint. Client hunting numbers if that block is on.
+ *  3. Numbers: BD roles get steppers that start at 0, with yesterday's
+ *     number as a small hint, and client hunting numbers if that block is
+ *     on. Other roles with their own numbers (designs, videos and views;
+ *     reports, visitors and clicks; posts, views, engagement rate and new
+ *     followers; campaigns and leads) type in what's new since last time.
  *  4. Energy 1 to 5, then Check out.
  *
  * Swipe left or right, or use Back and Next. Answers are kept on this
@@ -22,7 +25,7 @@
 import { h, mount, icon, toast, celebrate } from '../ui.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
-import { act } from '../day.js';
+import { act, nova } from '../day.js';
 import { fmtDay, fmtHours, fmtMoney } from '../fmt.js';
 
 const RESULTS = [{ key: 'done', label: 'Done' }, { key: 'in_progress', label: 'In progress' }, { key: 'blocked', label: 'Blocked' }];
@@ -200,7 +203,10 @@ export function wrapMode(d) {
   const tasks = [...(d.plan || [])].filter(isOpen).sort((a, b) => (b.is_top3 ? 1 : 0) - (a.is_top3 ? 1 : 0));
   tasks.forEach((t) => taskDraft(draft, t, t.logged_today_min));
   const bd = !!d.numbers;
-  const steps = ['tasks', 'question', ...(bd ? ['numbers'] : []), 'energy'];
+  // Other roles' own numbers (designs, videos, posts, visitors…), when their role has any.
+  const rn = d.role_numbers && (d.role_numbers.fields || []).length ? d.role_numbers : null;
+  draft.role = draft.role || {};
+  const steps = ['tasks', 'question', ...(bd || rn ? ['numbers'] : []), 'energy'];
   draft.step = Math.min(draft.step || 0, steps.length - 1);
   save();
 
@@ -217,6 +223,20 @@ export function wrapMode(d) {
         labelled('One new thing you learned today', textBox(draft.learned, 280, (v) => { draft.learned = v; save(); }, 'w-learned', 2)),
         labelled(extraKey, textBox(draft.extra, 280, (v) => { draft.extra = v; save(); }, 'w-extra', 2)),
         h('p', { class: 'field-hint' }, 'Both are optional.')];
+    }
+    if (step === 'numbers' && !bd) {
+      const y = rn.yesterday || {};
+      return [h('h2', { class: 'card-title' }, 'Your numbers today'),
+        h('p', { class: 'small muted' }, 'Type in what\'s new since your last entry (0 is fine). They count towards your targets.'),
+        rn.fields.map((f) => {
+          const hint = y[f.key] ? `Last time: ${y[f.key]}${f.percent ? '%' : ''}` : (rn.month && rn.month[f.key] ? `This month: ${rn.month[f.key]}` : '');
+          if (!f.percent) return stepper(f.label, draft.role[f.key] || 0, (v, redraw) => { draft.role[f.key] = v; save(); if (redraw) render(); }, { hint, key: 'w-r-' + f.key });
+          // A rate: typed in (one decimal), not stepped.
+          const input = h('input', { class: 'input input-num', type: 'number', inputmode: 'decimal', min: '0', max: '100', step: '0.1', 'data-key': 'w-r-' + f.key,
+            value: draft.role[f.key] ? String(draft.role[f.key]) : '', placeholder: '0', 'aria-label': f.label,
+            oninput: (e) => { const n = Math.max(0, Math.min(100, Number(e.target.value) || 0)); draft.role[f.key] = n; save(); } });
+          return h('div', { class: 'stepper-row' }, h('div', { class: 'stepper-label' }, h('span', null, f.label), h('span', { class: 'muted small' }, hint || 'Optional')), input);
+        })];
     }
     if (step === 'numbers') {
       const n = d.numbers;
@@ -249,6 +269,7 @@ export function wrapMode(d) {
       payload.pipeline = Object.fromEntries(PIPELINE.map((f) => [f.key, draft.pipeline[f.key] || 0]));
       if (d.numbers.hunting_on) payload.hunting = { ...Object.fromEntries(HUNTING.map((f) => [f.key, draft.hunting[f.key] || 0])), best_lead: draft.best_lead.trim() };
     }
+    if (!bd && rn) payload.role_numbers = Object.fromEntries(rn.fields.map((f) => [f.key, draft.role[f.key] || 0]));
     // Celebrate what the person just finished: all Top 3, or everything planned.
     const results = Object.fromEntries(tasks.map((t) => [t.id, draft.tasks[t.id].result]));
     const isDone = (t) => t.status === 'done' || results[t.id] === 'done';
@@ -267,12 +288,13 @@ export function wrapMode(d) {
     if (!r.ok) { message = r.message; render(); return; }
     store.set(KEY, null);
     if (party) celebrate(party);
+    nova('wrapup');
     toast(r.queued ? 'Checked out on this device. It will be sent when you\'re back online.' : 'Checked out. Have a good evening!');
   }
 
   function render() {
     const i = draft.step, step = steps[i], last = i === steps.length - 1;
-    const next = h('button', { type: 'button', class: 'btn btn-primary', 'data-key': last ? 'w-checkout' : 'w-next' }, last ? 'Check out' : 'Next');
+    const next = h('button', { type: 'button', class: 'btn btn-primary' + (last ? ' btn-glow' : ''), 'data-key': last ? 'w-checkout' : 'w-next' }, last ? 'Check out' : 'Next');
     next.addEventListener('click', () => {
       if (last) return checkOut(next);
       if (step === 'tasks') { const p = tasksProblem(tasks, draft); if (p) { message = p; render(); return; } }

@@ -18,12 +18,15 @@
  *    Several late check-ins are one line with "Nudge all".
  *  - Mondays: "Last week in brief" (tasks done, best outcomes, overdue work
  *    by project, who may need support).
+ *  - An "Announcements" button beside Refresh (1.12, announce.js). It opens
+ *    the Announcements page (#/board/announcements), where everything is managed.
  * Shows the last-known board at once, then refreshes.
  */
 import * as api from '../api.js';
 import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field } from '../ui.js';
 import { pageHeader } from './shell.js';
+import { announceButton } from '../announce.js';
 import { fmtDay, fmtTime, fmtHours, dateKey } from '../fmt.js';
 
 const KEY = 'cache:mgrBoard';
@@ -42,8 +45,8 @@ export const GRID = {
 export function renderMorning(container, app, onCounts) {
   let data = store.get(KEY);
   const body = h('div', { class: 'stack' });
-  const refresh = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => load(true) }, icon('refresh', 18), 'Refresh');
-  mount(container, pageHeader('Morning board', fmtDay(dateKey(api.serverNow())), refresh), body);
+  const refresh = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => load(true), 'aria-label': 'Refresh', title: 'Refresh' }, icon('refresh', 18), h('span', { class: 'hide-phone' }, 'Refresh'));
+  mount(container, pageHeader('Morning board', fmtDay(dateKey(api.serverNow())), announceButton(), refresh), body);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
@@ -267,6 +270,14 @@ export function renderMorning(container, app, onCounts) {
           o.running ? `'s ${WHAT[o.type] || o.type} is ${o.over_min} min over` : `'s ${WHAT[o.type] || o.type} ran ${o.over_min} min over`)),
         h('p', { class: 'need-detail' }, `Planned ${o.planned_min} min, ${o.running ? 'running for' : 'took'} ${o.actual_min} min (from ${fmtTime(o.start)}).`),
         h('div', { class: 'row-actions' }, seenBtn(n.overrun, o, { type: 'overrun', user_id: o.user_id, ref_id: o.block_id, work_date: o.work_date }))));
+    });
+
+    // A task timer stopped because "Still working?" got no answer.
+    (n.idle || []).forEach((o) => {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('clock', 18), h('p', null, personLink(o.user_id, o.name), `'s timer was stopped: no answer to "Still working?"`)),
+        h('p', { class: 'need-detail' }, `${o.task_title || 'A task'}: ${fmtTime(o.start)} – ${fmtTime(o.end)}. The time after the question isn't counted.`),
+        h('div', { class: 'row-actions' }, seenBtn(n.idle, o, { type: 'idle', user_id: o.user_id, ref_id: o.block_id, work_date: o.work_date }))));
     });
 
     if (!rows.length) return allClear();

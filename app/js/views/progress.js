@@ -5,7 +5,14 @@
  *    breakdown: every component's percentage, its weight, its parts and
  *    what was missing.
  *  - A 12-week trend (bars) with the personal best marked, and a table view.
- *  - Targets for their role with a pace marker for today.
+ *  - "Biggest gain this week": the one change that would raise the score
+ *    most. On Monday and Tuesday, last week's final score instead of an
+ *    empty card.
+ *  - My week: hours against shift hours, breaks, Namaz, minutes over
+ *    planned breaks, timers stopped for no answer, hours per project
+ *    (myWeekCard is also used on the manager's person page).
+ *  - Targets for their role with a pace marker for today (percent targets
+ *    compare the rate so far), and the manager's note about them.
  *  - Weekend reviews next to the manager's ratings, once they exist.
  *  - Achievements: streak and its milestones, personal best, outcomes,
  *    ideas adopted, shout-outs received.
@@ -29,8 +36,8 @@ export function renderProgress(container) {
   mount(container, pageHeader('Progress', 'Only you and your manager see this page.'), body);
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
-    mount(body, scoreCard(data.week), trendCard(data), targetsCard(data.targets), reviewsCard(data.reviews),
-      achievementsCard(data.achievements), learnedCard(data.learned));
+    mount(body, scoreCard(data.week, data), myWeekCard(data.my_week, 'My week'), trendCard(data), targetsCard(data.targets, data.target_note),
+      reviewsCard(data.reviews), achievementsCard(data.achievements), learnedCard(data.learned));
   };
   draw();
   (async () => {
@@ -55,15 +62,22 @@ function bar(pct, label) {
 }
 
 // ---- This week's score ----------------------------------------------------------------
-function scoreCard(w) {
+function scoreCard(w, d = {}) {
   const tag = LABELS[w.label] ? h('span', { class: 'pill' }, LABELS[w.label]) : null;
+  // Monday and Tuesday: show last week's final score instead of an empty card.
+  const last = w.status === 'not_enough' && d.last_final && d.last_final.score !== null ? d.last_final : null;
   const status = w.status === 'not_enough'
-    ? `Not enough data yet: ${w.days.counted} of ${w.days.total} working days so far. A score shows after 3 working days.`
+    ? (last ? `Last week's final score. This week starts counting after 3 working days (${w.days.counted} of ${w.days.total} so far).`
+      : `Not enough data yet: ${w.days.counted} of ${w.days.total} working days so far. A score shows after 3 working days.`)
     : w.status === 'so_far' ? `So far this week · ${w.days.counted} of ${w.days.total} working days counted` : 'Final for this week';
+  const shown = last ? last.score : w.score;
   return card(null,
-    h('p', { class: 'eyebrow' }, weekLabel(w.week_start), tag),
-    h('p', { class: 'score-big' }, w.score === null ? '—' : String(w.score), h('span', { class: 'score-of' }, w.score === null ? '' : ' / 100')),
+    h('p', { class: 'eyebrow' }, last ? weekLabel(last.week_start) : weekLabel(w.week_start), tag),
+    h('p', { class: 'score-big' }, shown === null ? '—' : String(shown), h('span', { class: 'score-of' }, shown === null ? '' : ' / 100')),
     h('p', { class: 'muted small' }, status),
+    // The one change that would raise the score most.
+    d.tip && w.status !== 'not_enough' ? h('div', { class: 'tip-box' }, h('p', null, h('strong', null, d.tip.text)),
+      d.tip.detail ? h('p', { class: 'small muted' }, `Now: ${d.tip.detail}.`) : null) : null,
     w.status === 'not_enough' ? null : [
       h('h2', { class: 'card-title' }, 'How it\'s worked out'),
       h('ul', { class: 'plain-list breakdown' }, w.components.map(componentRow))],
@@ -105,19 +119,50 @@ function trendCard(d) {
 }
 
 // ---- Targets ------------------------------------------------------------------------------------
-function targetsCard(targets) {
-  if (!targets || !targets.length) return card('Targets', h('p', { class: 'muted' }, 'No targets are set for your role yet.'));
-  return card('Targets', targets.map((t) => {
-    const f = t.money ? fmtMoney : (n) => String(Math.round(n * 10) / 10);
-    const pct = Math.min(100, (t.actual / t.target) * 100);
+function targetsCard(targets, note) {
+  const noteBox = note ? h('div', { class: 'tip-box' }, h('p', { class: 'small' }, h('strong', null, 'From your manager: '), note)) : null;
+  if (!targets || !targets.length) return card('Targets', noteBox, h('p', { class: 'muted' }, 'No targets are set for your role yet.'));
+  return card('Targets', noteBox, targets.map((t) => {
+    const f = t.money ? fmtMoney : t.percent ? (n) => `${Math.round(n)}%` : (n) => String(Math.round(n * 10) / 10);
+    // Percent targets (on-time rate, engagement rate…) compare the rate so far with the target.
+    if (t.percent) {
+      const pct = t.actual === null ? 0 : Math.min(100, (t.actual / t.target) * 100);
+      return h('div', { class: 'goal' },
+        h('p', { class: 'meter-label' }, h('span', null, t.label), h('span', null, t.actual === null ? `No data yet · target ${f(t.target)}` : `${f(t.actual)} · target ${f(t.target)}`)),
+        bar(pct, t.label),
+        h('p', { class: 'small muted' }, t.actual === null ? 'It shows once there is something to measure.' : t.actual >= t.target ? 'On target.' : `${Math.round(t.target - t.actual)} points to go.`));
+    }
+    const actual = t.actual || 0;
+    const pct = Math.min(100, (actual / t.target) * 100);
     const pace = Math.min(100, (t.pace / t.target) * 100);
-    const ahead = t.actual >= t.pace;
+    const ahead = actual >= t.pace;
     return h('div', { class: 'goal' },
-      h('p', { class: 'meter-label' }, h('span', null, t.label), h('span', null, `${f(t.actual)} of ${f(t.target)}`)),
+      h('p', { class: 'meter-label' }, h('span', null, t.label), h('span', null, `${f(actual)} of ${f(t.target)}`)),
       h('div', { class: 'meter-bar pace-bar', role: 'progressbar', 'aria-label': t.label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct)) },
         h('span', { style: { width: pct + '%' } }), h('i', { class: 'pace-mark', style: { left: pace + '%' }, 'aria-hidden': 'true' })),
-      h('p', { class: 'small muted' }, `Pace for today: ${f(t.pace)} (${t.days_done} of ${t.days_total} working days). ${ahead ? 'You\'re on pace.' : `${f(t.pace - t.actual)} to catch up.`}`));
+      h('p', { class: 'small muted' }, `Pace for today: ${f(t.pace)} (${t.days_done} of ${t.days_total} working days). ${ahead ? 'You\'re on pace.' : `${f(t.pace - actual)} to catch up.`}`));
   }), h('p', { class: 'small muted' }, 'The line on each bar marks where you\'d be today at an even pace.'));
+}
+
+// ---- My week: how the time went (also on the manager's person page) -------------------------------
+export function myWeekCard(w, title) {
+  if (!w) return null;
+  const hrs = (n) => `${Math.round(n * 10) / 10} h`;
+  const mins = (n) => (n >= 60 ? `${Math.floor(n / 60)} h ${n % 60 ? `${n % 60} min` : ''}`.trim() : `${n} min`);
+  const shiftPct = w.shift_h ? Math.min(100, (w.worked_h / w.shift_h) * 100) : 0;
+  return card(title,
+    w.days ? [
+      h('p', { class: 'meter-label' }, h('span', null, 'Hours worked'), h('span', null, `${hrs(w.worked_h)} of ${hrs(w.shift_h)} shift hours`)),
+      bar(shiftPct, 'Hours worked against shift hours'),
+      h('p', { class: 'small muted' }, `${w.days} working day${w.days === 1 ? '' : 's'} counted so far. Tasks ${hrs(w.task_h)}, meetings ${hrs(w.meeting_h)}, learning ${hrs(w.learning_h)}.`)]
+      : h('p', { class: 'muted small' }, 'This shows after the first working day of the week.'),
+    h('dl', { class: 'facts' },
+      h('dt', null, 'Breaks'), h('dd', null, mins(w.break_min)),
+      h('dt', null, 'Namaz'), h('dd', null, w.namaz_count ? `${w.namaz_count} × · ${mins(w.namaz_min)}` : 'None logged'),
+      h('dt', null, 'Over planned breaks'), h('dd', { class: w.over_min > 30 ? 'text-alert' : '' }, w.over_min ? mins(w.over_min) : 'None'),
+      h('dt', null, 'Timers stopped (no answer)'), h('dd', { class: w.idle_stops ? 'text-alert' : '' }, w.idle_stops ? String(w.idle_stops) : 'None')),
+    w.projects && w.projects.length ? [h('h3', { class: 'sub-title' }, 'Hours per project'),
+      h('ul', { class: 'plain-list' }, w.projects.map((p) => h('li', { class: 'meter-label' }, h('span', null, p.name), h('span', null, hrs(p.hours)))))] : null);
 }
 
 // ---- Weekend reviews and ratings -------------------------------------------------------------------

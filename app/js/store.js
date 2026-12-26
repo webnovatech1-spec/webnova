@@ -24,7 +24,7 @@ export const store = {
   },
   /** Remove everything tied to the signed-in person (on sign-out). */
   clearAccount() {
-    const keep = new Set([P + 'device', P + 'theme']);
+    const keep = new Set([P + 'device', P + 'theme', P + 'buddy', P + 'navMini']); // buddy: Nova on/off (mascot.js); navMini: folded side menu (shell.js)
     const remove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);

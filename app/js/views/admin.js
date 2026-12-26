@@ -55,36 +55,41 @@ export function renderAdmin(body, app, section) {
   let tScope = 'role', tValue = '';
   function targetsSection() {
     const roles = data.roles || [], people = data.people || [];
-    if (!tValue) tValue = (roles.find((r) => r.group === 'bd') || roles[0] || {}).key || '';
+    if (!tValue) tValue = (roles[0] || {}).key || '';
     const scope = chips({ label: 'Set targets for', options: [{ key: 'role', label: 'A role' }, { key: 'person', label: 'One person' }], value: tScope,
-      onChange: (v) => { tScope = v; tValue = v === 'role' ? (roles.find((r) => r.group === 'bd') || roles[0]).key : (people[0] || {}).id || ''; draw(); } });
+      onChange: (v) => { tScope = v; tValue = v === 'role' ? (roles[0] || {}).key || '' : (people[0] || {}).id || ''; draw(); } });
     const who = h('select', { class: 'input', 'aria-label': tScope === 'role' ? 'Role' : 'Person', onchange: () => { tValue = who.value; draw(); } },
       (tScope === 'role' ? roles.map((r) => [r.key, r.label]) : people.map((p) => [p.id, `${p.name} (${p.role_label})`]))
         .map(([k, l]) => h('option', { value: k, selected: k === tValue }, l)));
     const person = tScope === 'person' ? people.find((p) => p.id === tValue) : null;
-    const group = tScope === 'role' ? (roles.find((r) => r.key === tValue) || {}).group : person && person.group;
     const role = tScope === 'role' ? tValue : person && person.role;
     const find = (scope, value, metric) => (data.targets || []).find((t) => t.scope === scope && t.scope_value === value && t.metric === metric);
-    const metrics = (data.metrics || []).filter((m) => m.group === group);
+    // Each role has its own list of targets.
+    const metrics = (data.metrics || []).filter((m) => (m.roles || []).includes(role));
     const inputs = {};
     const rows = metrics.map((m) => {
       const own = find(tScope, tValue, m.key);
       const roleT = tScope === 'person' ? find('role', role, m.key) : null;
-      inputs[m.key] = h('input', { class: 'input input-num', type: 'number', min: '0', step: m.money ? '100' : 'any', inputmode: 'decimal',
+      inputs[m.key] = h('input', { class: 'input input-num', type: 'number', min: '0', max: m.kind === 'percent' ? '100' : null, step: m.kind === 'money' ? '100' : 'any', inputmode: 'decimal',
         value: own ? String(own.value) : '', placeholder: roleT ? `Role: ${roleT.value}` : 'No target' });
       return h('div', { class: 'target-row' },
-        h('label', { for: (inputs[m.key].id = 'tg-' + m.key) }, m.label, h('span', { class: 'small muted' }, ` per ${m.period}`)), inputs[m.key]);
+        h('label', { for: (inputs[m.key].id = 'tg-' + m.key) }, m.label, h('span', { class: 'small muted' }, m.kind === 'percent' ? ' (a rate, this month)' : ` per ${m.period}`)), inputs[m.key]);
     });
+    // A short note about these targets, shown on the person's Progress page.
+    const noteRow = (data.target_notes || []).find((n) => n.scope === tScope && n.scope_value === tValue);
+    const roleNote = tScope === 'person' ? (data.target_notes || []).find((n) => n.scope === 'role' && n.scope_value === role) : null;
+    const note = h('textarea', { class: 'input', rows: '2', maxlength: '300', placeholder: roleNote ? `Role note: ${roleNote.note}` : 'For example: focus on quality proposals this month' });
+    note.value = noteRow ? noteRow.note : '';
     const err = h('p', { class: 'form-error', role: 'alert' });
     const saveBtn = h('button', { type: 'button', class: 'btn btn-primary' }, 'Save targets');
     saveBtn.addEventListener('click', async () => {
       const values = {};
       Object.keys(inputs).forEach((k) => { values[k] = inputs[k].value.trim(); });
       saveBtn.disabled = true;
-      const r = await send('mgrSaveTargets', { scope: tScope, scope_value: tValue, values }, err);
+      const r = await send('mgrSaveTargets', { scope: tScope, scope_value: tValue, values, note: note.value.trim() }, err);
       saveBtn.disabled = false;
       if (!r) return;
-      data.targets = r.targets; save(); draw();
+      data.targets = r.targets; data.target_notes = r.target_notes || []; save(); draw();
       toast('Targets saved.');
     });
     const summary = roles.map((r) => {
@@ -92,23 +97,30 @@ export function renderAdmin(body, app, section) {
       if (!set.length) return null;
       return h('li', null, h('strong', null, r.label), ': ', set.map((t) => {
         const m = (data.metrics || []).find((x) => x.key === t.metric) || { label: t.metric, period: t.period };
-        return `${m.label.toLowerCase()} ${m.money ? fmtMoney(t.value) : t.value} a ${m.period}`;
+        return m.kind === 'percent' ? `${m.label.replace(/ \(%\)$/, '').toLowerCase()} ${t.value}%` : `${m.label.toLowerCase()} ${m.kind === 'money' ? fmtMoney(t.value) : t.value} a ${m.period}`;
       }).join(', '));
     }).filter(Boolean);
     return [
       card('Targets',
-        h('p', { class: 'small muted' }, 'Targets drive the progress bars and the Business results and client-hours parts of the score. A person\'s own target replaces their role\'s; leave it blank to follow the role.'),
+        h('p', { class: 'small muted' }, 'Each role has its own targets. They drive the progress bars and the Role targets part of the score (client hours count in Efficiency). A person\'s own target replaces their role\'s; leave it blank to follow the role.'),
         scope.el, field(tScope === 'role' ? 'Role' : 'Person', who),
         metrics.length ? h('div', { class: 'stack-s' }, rows) : h('p', { class: 'muted' }, 'Choose who to set targets for.'),
+        metrics.length ? field('Note about these targets (optional)', note, 'They see it next to their targets on Progress.') : null,
         err, h('div', { class: 'row-actions' }, saveBtn)),
       card('Role targets now', summary.length ? h('ul', { class: 'plain-list' }, summary) : h('p', { class: 'muted' }, 'No role targets yet.'))
     ];
   }
 
   // ---- Score weights -------------------------------------------------------------------------
+  let wRole = '';
   function weightsSection() {
-    const groupCard = (group, title) => {
-      const w = data.weights[group] || {};
+    // Weights per role: a role without its own weights uses its group's default.
+    const roles = data.roles || [];
+    if (!wRole) wRole = (roles[0] || {}).key || '';
+    const groupCard = (role, title) => {
+      const rw = (data.role_weights || {})[role] || {};
+      const w = rw.weights || {};
+      const group = role;
       const inputs = {};
       const total = h('p', { class: 'weight-total', role: 'status' });
       const err = h('p', { class: 'form-error', role: 'alert' });
@@ -129,19 +141,22 @@ export function renderAdmin(body, app, section) {
         const weights = {};
         Object.keys(inputs).forEach((k) => { weights[k] = Number(inputs[k].value); });
         saveBtn.disabled = true;
-        const r = await send('mgrSaveWeights', { group, weights }, err);
+        const r = await send('mgrSaveWeights', { role, weights }, err);
         check();
         if (!r) return;
-        data.weights[group] = r.weights; save();
+        data.role_weights = data.role_weights || {};
+        data.role_weights[role] = { weights: r.weights, custom: true }; save(); draw();
         toast('Weights saved. Frozen weeks keep the weights they had.');
       });
       check();
-      return card(title, h('div', { class: 'stack-s' }, rows), total, err, h('div', { class: 'row-actions' }, saveBtn));
+      return card(title, h('p', { class: 'small muted' }, rw.custom ? 'This role has its own weights.' : 'This role uses the default weights. Saving gives it its own.'),
+        h('div', { class: 'stack-s' }, rows), total, err, h('div', { class: 'row-actions' }, saveBtn));
     };
     return [
-      h('p', { class: 'small muted' }, 'Each group\'s weights must total 100. A part with no data passes its weight to the others, so nobody is marked down for missing data. Weeks already frozen never change.'),
-      groupCard('delivery', 'Delivery roles'),
-      groupCard('bd', 'BD roles')
+      h('p', { class: 'small muted' }, 'Each role\'s weights must total 100. A part with no data passes its weight to the others, so nobody is marked down for missing data. Weeks already frozen never change.'),
+      card(null, field('Role', h('select', { class: 'input', 'aria-label': 'Role', onchange: (e) => { wRole = e.target.value; draw(); } },
+        roles.map((r) => h('option', { value: r.key, selected: r.key === wRole }, r.label))))),
+      groupCard(wRole, `Weights: ${(roles.find((r) => r.key === wRole) || {}).label || ''}`)
     ];
   }
 

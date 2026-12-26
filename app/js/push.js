@@ -1,8 +1,11 @@
 /*
  * push.js — Phone notifications for this device (Firebase Cloud Messaging, free).
  *
- * pushCard() is the "Phone notifications" card (Me for members, Settings
- * for the manager): Turn on / Turn off for this device, and Send a test.
+ * pushCard() is the "Notifications" card (Me for members, Settings →
+ * Notifications for the manager): Turn on / Turn off for this device, Send a
+ * test, and (members) "Choose what you get". choicesPanel() lists each kind
+ * of notification with Phone / Email / Both / Off (phone-only kinds: Phone /
+ * Off); each tap is saved at once (saveNotifyPrefs).
  *
  * Turning on: the browser asks for permission; Google's Firebase library
  * (loaded only at that moment, from www.gstatic.com) gives this device a
@@ -17,7 +20,7 @@
  * keepPushFresh(): once a week the token is checked again and saved if
  * Firebase changed it, so notifications don't stop silently.
  */
-import { h, mount, card, icon, toast } from './ui.js';
+import { h, mount, card, icon, toast, chips, openSheet } from './ui.js';
 import * as api from './api.js';
 import { store } from './store.js';
 
@@ -94,7 +97,7 @@ export function pushCard(who = 'member') {
   let message = '';
 
   const what = who === 'manager'
-    ? ['New projects and tasks waiting for your approval', 'Someone is blocked', 'A new note from someone on the team']
+    ? ['New projects and tasks waiting for your approval', 'Someone is blocked', 'A new note from someone on the team', 'A break or meeting more than 10 minutes over']
     : ['A new task for you, and approvals', 'Notes and replies from your manager', 'Reminders: start your day, check out, weekend review',
         'When a task\'s set time starts, and when a break is up'];
 
@@ -110,7 +113,7 @@ export function pushCard(who = 'member') {
     const on = !!store.get('pushToken') && supported() && Notification.permission === 'granted';
     const devices = store.get('pushDevices') || 0;
     let status;
-    if (!push) status = 'Not set up yet. ' + (who === 'manager' ? 'See the setup steps in the guide.' : 'Your manager can switch them on.');
+    if (!push) status = 'Not set up yet. ' + (who === 'manager' ? 'It needs a one-time free Firebase setup.' : 'Your manager can switch them on.');
     else if (on) status = `On for this device${devices > 1 ? ` (and ${devices - 1} other${devices > 2 ? 's' : ''})` : ''}.`;
     else if (supported() && Notification.permission === 'denied') status = 'Blocked in this browser. Allow notifications in the site settings, then turn them on here.';
     else status = devices ? `Off for this device. On for ${devices} other device${devices > 1 ? 's' : ''}.` : 'Off. Without them you get the important things by email.';
@@ -132,8 +135,42 @@ export function pushCard(who = 'member') {
               if (!why) toast('Notifications are on for this device.');
               return why;
             }) }, icon('bell', 18), busy ? 'Turning on…' : 'Turn on for this device')) : null,
+      who === 'member' ? h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'push-choose', onclick: () => choicesSheet() }, icon('settings', 18), 'Choose what you get')) : null,
       h('p', { class: 'field-hint' }, 'Notifications show a task title or a name only, never note text or anything private.'));
   }
   render();
-  return card('Phone notifications', root);
+  return card('Notifications', root);
+}
+
+// ---- What you get, and how ----------------------------------------------------------------
+
+const CHOICE_LABEL = { phone: 'Phone', email: 'Email', both: 'Both', off: 'Off' };
+
+/** One row per kind with Phone / Email / Both / Off. Saved at once on each tap. */
+export function choicesPanel() {
+  const list = store.get('notify') || [];
+  if (!list.length) return h('p', { class: 'muted' }, 'Open the app online once to load your choices.');
+  const rows = list.map((k) => {
+    const opts = (k.email ? ['phone', 'email', 'both', 'off'] : ['phone', 'off']).map((c) => ({ key: c, label: CHOICE_LABEL[c] }));
+    const pick = chips({
+      label: k.label, options: opts, value: k.choice,
+      onChange: async (v) => {
+        const before = k.choice;
+        k.choice = v;
+        try {
+          const r = await api.send('saveNotifyPrefs', { prefs: { [k.key]: v } });
+          store.set('notify', r.notify);
+        } catch (e) { k.choice = before; toast(e.message, 'error'); }
+      }
+    });
+    return h('div', { class: 'notify-row' }, pick.el, k.email ? null : h('p', { class: 'field-hint' }, 'Phone only.'));
+  });
+  return h('div', { class: 'stack' },
+    h('p', { class: 'small muted' }, 'Phone needs notifications turned on for a device. With no phone set up, the important ones come by email instead.'),
+    rows);
+}
+
+/** "Choose what you get" in a sheet (members, from Me). */
+export function choicesSheet() {
+  openSheet({ title: 'Choose what you get', body: [choicesPanel()], actions: [{ label: 'Done', kind: 'primary' }] });
 }
