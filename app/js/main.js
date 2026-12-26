@@ -101,7 +101,7 @@ function render() {
     return mount(root, h('div', { class: 'boot-splash' }, brandLogo(), h('span', null, 'Loading your day…')));
   }
 
-  if (me.status === 'pending') {
+  if (me.status === 'pending' || (me.resetup && (me.setup_step || 0) < 6)) {
     const done = me.setup_step || 0;
     if (route === 'setup') {
       const step = Math.min(Math.max(Number(arg) || 1, 1), Math.min(done + 1, 6));
