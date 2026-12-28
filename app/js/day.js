@@ -24,7 +24,8 @@ let loading = null;
 
 export function getDay() { return store.get(KEY); }
 
-function setDay(d) {
+/** Save the day data on this device and redraw the screens that show it. */
+export function setDay(d) {
   store.set(KEY, d);
   dayEvents.dispatchEvent(new Event('change'));
 }
