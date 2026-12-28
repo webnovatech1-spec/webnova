@@ -9,13 +9,17 @@
  *    and the timer starts), or Add to today (before "Start my day").
  *  - Repeating tasks: the ones they set up (with Stop), and the ones the
  *    manager set for them.
+ *  - Remind me (bell): a reminder on any open task or repeating task, for any
+ *    date and time; it comes by phone and/or email (Reminders.gs). Only the
+ *    person sees their reminders.
  * Only the person's own tasks are here; the server never sends anyone else's.
  */
-import { h, mount, card, empty, icon, toast, confirmDialog } from '../ui.js';
+import { h, mount, card, empty, icon, toast, confirmDialog, openSheet, field } from '../ui.js';
+import * as api from '../api.js';
 import { pageHeader } from './shell.js';
-import { fmtDay, fmtHours, dateKey, addDaysKey } from '../fmt.js';
+import { fmtDay, fmtHours, fmtHHMM, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
-import { getDay, loadDay, act, dayEvents } from '../day.js';
+import { getDay, setDay, loadDay, act, dayEvents } from '../day.js';
 import { startTask } from './today.js';
 import { repeatSheet } from './tasks.js';
 import { slotText } from '../projects.js';
@@ -50,6 +54,7 @@ function sections(d) {
   const week = open.filter((t) => !isOver.has(t.id) && t.due_date && t.due_date <= weekEnd);
   const later = open.filter((t) => !isOver.has(t.id) && !(t.due_date && t.due_date <= weekEnd));
   const curTask = d.current && d.current.type === 'task' ? d.current.task_id : '';
+  const remOf = (type, id) => (d.reminders || []).filter((r) => r.ref_type === type && r.ref_id === id);
 
   const row = (t) => {
     const planned = inPlan.has(t.id);
@@ -67,13 +72,16 @@ function sections(d) {
   if (t.estimate_h !== null && t.estimate_h !== undefined) bits.push(`Estimate ${fmtHours(t.estimate_h)}`);
     if (t.assigned_by_name) bits.push(`From ${t.assigned_by_name}`);
     if (t.repeat) bits.push('Repeats');
+    const rems = t.draft ? [] : remOf('task', t.id);
     return h('li', { class: 'task' }, h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
         h('p', { class: 'task-meta' + (t.overdue ? ' text-alert' : '') }, bits.filter(Boolean).join(' · ')),
+        reminderLine(rems),
         t.status === 'blocked' ? h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-alert' }, 'Blocked')) : null,
         t.review_status === 'revisions' ? h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-warn' }, 'Revisions needed')) : null),
       h('div', { class: 'task-pills' },
         t.priority === 'urgent' ? h('span', { class: 'pill pill-alert' }, 'Urgent') : t.priority === 'high' ? h('span', { class: 'pill pill-warn' }, 'High') : null,
+        t.draft ? null : bellButton('task', t, rems),
         action)));
   };
   const group = (title, list, hint) => (list.length
@@ -116,8 +124,10 @@ function sections(d) {
     h('ul', { class: 'task-list' }, reps.map((r) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title),
         h('p', { class: 'task-meta' }, [r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`, r.mine ? '' : 'Set by your manager'].filter(Boolean).join(' · ')),
-        h('p', { class: 'small muted' }, r.next ? `Next: ${fmtDay(r.next)}` : 'Not on any of your working days in the next 4 weeks.')),
-      r.mine ? h('div', { class: 'task-pills' },
+        h('p', { class: 'small muted' }, r.next ? `Next: ${fmtDay(r.next)}` : 'Not on any of your working days in the next 4 weeks.'),
+        reminderLine(remOf('repeat', r.id))),
+      !r.mine ? h('div', { class: 'task-pills' }, bellButton('repeat', r, remOf('repeat', r.id))) : null,
+      r.mine ? h('div', { class: 'task-pills' }, bellButton('repeat', r, remOf('repeat', r.id)),
         h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: () => repeatSheet(r, {
           projects: d.projects || [], action: 'saveRepeat', onSaved: () => loadDay() }) }, icon('edit', 16), 'Edit'),
         h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: async () => {
@@ -137,4 +147,71 @@ function sections(d) {
     nothingOpen ? card(null, empty('Nothing open', 'New tasks from your manager appear here and in Today.')) : null,
     doneCard
   ];
+}
+
+// ---- Remind me ------------------------------------------------------------------------------
+
+/** "Mon 28 Dec, 3:30 pm" for a reminder time (shown in Pakistan time, like the rest of the app). */
+function remText(iso) {
+  const key = iso.slice(0, 10), hhmm = iso.slice(11, 16);
+  return `${fmtDay(key)}, ${fmtHHMM(hhmm)}`;
+}
+
+/** Under a task: its coming reminders. */
+function reminderLine(rems) {
+  if (!rems.length) return null;
+  return h('p', { class: 'task-meta rem-line' }, icon('bell', 14),
+    rems.length === 1 ? `Reminder ${remText(rems[0].remind_at)}` : `${rems.length} reminders, next ${remText(rems[0].remind_at)}`);
+}
+
+/** The small bell button: opens the reminder sheet. Lit when the task has a reminder. */
+function bellButton(type, item, rems) {
+  return h('button', { type: 'button', class: 'btn btn-small btn-ghost btn-icon rem-bell' + (rems.length ? ' on' : ''),
+    title: 'Remind me', 'aria-label': `Remind me about "${item.title}"`, onclick: () => reminderSheet(type, item) }, icon('bell', 16));
+}
+
+/** Pick a date and time; see and remove the coming ones. */
+export function reminderSheet(type, item) {
+  const d = getDay() || {};
+  const now = serverNow();
+  const today = d.work_date && d.work_date > dateKey(now) ? d.work_date : dateKey(now);
+  // Suggest the next full hour (tomorrow morning if it's late).
+  const next = new Date(now.getTime() + 60 * 60000);
+  let hh = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', hour12: false }).format(next)) % 24;
+  let day = dateKey(next);
+  if (hh >= 21 || hh < 8) { if (hh >= 21) day = addDaysKey(day, 1); hh = 10; }
+  const date = h('input', { class: 'input', type: 'date', min: today, max: addDaysKey(today, 365), value: day });
+  const time = h('input', { class: 'input', type: 'time', step: 300, value: String(hh).padStart(2, '0') + ':00' });
+  const list = h('ul', { class: 'task-list rem-list' });
+  const drawList = (rems) => {
+    list.replaceChildren(...rems.filter((r) => r.ref_type === type && r.ref_id === item.id).map((r) => h('li', { class: 'rem-item' },
+      icon('bell', 15), h('span', null, remText(r.remind_at)),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Remove this reminder', onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { const res = await api.send('deleteReminder', { id: r.id }); setRems(res.reminders); toast('Reminder removed.'); }
+        catch (err) { toast(err.message, 'error'); e.currentTarget.disabled = false; }
+      } }, 'Remove'))));
+  };
+  const setRems = (rems) => { const dd = getDay(); if (dd) setDay({ ...dd, reminders: rems }); drawList(rems); };
+  drawList(d.reminders || []);
+  openSheet({
+    title: 'Remind me',
+    body: [
+      h('p', { class: 'small muted' }, `"${item.title}". You'll get a notification at the time you choose (on your phone, or by email if you chose that in Me → Notifications).`),
+      h('div', { class: 'row-2' }, field('Date', date), field('Time', time)),
+      list
+    ],
+    actions: [
+      { label: 'Close' },
+      { label: 'Add reminder', kind: 'primary', onClick: async () => {
+        if (!date.value || !time.value) { toast('Please choose a date and a time.', 'error'); return false; }
+        try {
+          const res = await api.send('saveReminder', { ref_type: type, ref_id: item.id, date: date.value, time: time.value });
+          setRems(res.reminders);
+          toast(`Reminder set for ${remText(res.reminder.remind_at)}.`);
+        } catch (err) { toast(err.message, 'error'); return false; }
+        return true;
+      } }
+    ]
+  });
 }
