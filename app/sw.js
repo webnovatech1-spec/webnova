@@ -13,12 +13,15 @@
  * Phone notifications (push.js, Notify.gs): the server sends a small data
  * message (title, body, the app page to open) through Firebase; the push
  * handler below shows it, and tapping it opens or focuses the app there.
+ * Some carry buttons (Yes, still working / Stop timer / Start timer): the tap
+ * is left for the app, which sends it with the person's own session.
  */
 importScripts('config.js');
 
 const VERSION = self.WEBNOVA_CONFIG.APP_VERSION;
 const SHELL_CACHE = 'webnova-shell-' + VERSION;
 const FONT_CACHE = 'webnova-fonts';
+const ACT_CACHE = 'webnova-act'; // a tapped notification button, waiting for the app (1.13.3)
 
 // Every file the app needs to start. Add new files here.
 const SHELL = [
@@ -39,6 +42,7 @@ const SHELL = [
   'js/views/shell.js',
   'js/views/today.js',
   'js/views/sheets.js',
+  'js/views/timerbar.js',
   'js/views/tasks.js',
   'js/views/wrapup.js',
   'js/views/weekend.js',
@@ -135,26 +139,49 @@ self.addEventListener('push', (event) => {
     msg = body.data || body; // Firebase wraps our fields in "data"
   } catch (e) { msg = { title: 'Web Nova', body: event.data ? event.data.text() : '' }; }
   const title = msg.title || 'Web Nova';
-  event.waitUntil(self.registration.showNotification(title, {
-    body: msg.body || '',
-    tag: msg.tag || 'webnova',
-    renotify: true,
-    icon: 'icons/icon-192.png',
-    badge: 'icons/favicon-32.png',
-    data: { url: msg.url || '#/' }
-  }));
+  // 1.13.3: buttons on the notification. Only these fixed ones; the labels never come from the server.
+  const acts = String(msg.acts || '').split(',').filter((a) => ACT_LABELS[a]);
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(title, {
+      body: msg.body || '',
+      tag: msg.tag || 'webnova',
+      renotify: true,
+      icon: 'icons/icon-192.png',
+      badge: 'icons/favicon-32.png',
+      actions: acts.map((a) => ({ action: a, title: ACT_LABELS[a] })),
+      data: { url: msg.url || '#/', ref: String(msg.ref || '') }
+    }),
+    // 1.13.1: something changed for this person, so tell any open Web Nova screen to fetch fresh data now
+    // (main.js). Only a nudge: no title or text is passed on.
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then((wins) => wins.forEach((w) => w.postMessage({ type: 'webnova-sync' })))
+      .catch(() => {})
+  ]));
 });
+
+const ACT_LABELS = { still: 'Yes, still working', stop: 'Stop timer', start: 'Start timer' };
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const hash = String((event.notification.data && event.notification.data.url) || '#/');
+  const data = event.notification.data || {};
+  const hash = String(data.url || '#/');
   const target = new URL('./' + (hash.startsWith('#') ? hash : '#/'), self.registration.scope).href;
+  const act = ACT_LABELS[event.action] ? event.action : '';
   event.waitUntil((async () => {
+    // A button was tapped: leave the request for the app, which sends it with
+    // the person's own session (day.js runNotifyAction). Kept 5 minutes.
+    if (act) {
+      try {
+        const c = await caches.open(ACT_CACHE);
+        await c.put('pending', new Response(JSON.stringify({ act, ref: String(data.ref || ''), at: Date.now() })));
+      } catch (e) { /* the app opens as usual */ }
+    }
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) {
       if (w.url.startsWith(self.registration.scope)) {
         await w.focus();
         try { await w.navigate(target); } catch (e) { /* the page keeps its place */ }
+        if (act) w.postMessage({ type: 'webnova-act' });
         return;
       }
     }
