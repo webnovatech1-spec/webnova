@@ -10,8 +10,11 @@
  *   sent, so later changes never flicker back).
  * - Running timers: any element with data-since="<ISO time>" shows the time
  *   since then, updated every second, following the server's clock.
+ * - Two tasks together (startPair): one timer, its time split the way the
+ *   person chose (50/50, 70/30 ...); stopping or finishing one leaves the other running alone.
  * - Phone and laptop stay in step: Today refreshes every minute while it
  *   is open and whenever the app comes back to the front.
+ * - keepSteps() (1.13.4): a task's checklist was saved; the local copy follows.
  */
 import * as api from './api.js';
 import { store } from './store.js';
@@ -73,31 +76,43 @@ export async function act(action, data, label, optimistic) {
  * Start the timer on a task, or a break, meeting or learning block. Shown at
  * once (also offline); the server then confirms it for every device.
  */
-export function startBlock(type, task, plannedMin, note) {
-  if (type === 'task' && (task.estimate_h === null || task.estimate_h === undefined)) {
+/** A task's steps were saved (1.13.4): update it everywhere in the local copy. */
+export function keepSteps(taskId, steps) {
+  const d = getDay();
+  if (!d) return;
+  const fix = (list) => (list || []).map((x) => (x.id === taskId ? { ...x, steps } : x));
+  setDay({ ...d, plan: fix(d.plan), open_tasks: fix(d.open_tasks), pending: fix(d.pending) });
+}
+
+/** Can work start on this task? It needs an estimate, or "about X h a day" (1.13.4). */
+export function hasHours(t) { return !!t && ((t.estimate_h !== null && t.estimate_h !== undefined) || !!t.daily_h); }
+
+/** The hours a task starts with in today's plan: about X h a day, else its estimate. */
+export function planHours(t) { return t.daily_h || t.estimate_h; }
+
+export function startBlock(type, task, plannedMin, note, earlierAt) {
+  if (type === 'task' && !hasHours(task)) {
     toast(`Choose an estimate for "${task.title}" first (in Plan).`);
     return Promise.resolve({ ok: false });
   }
-  const at = api.serverNow().toISOString();
+  // earlierAt: "I forgot to start" — the time the person says they really started (checked by the server).
+  const at = earlierAt || api.serverNow().toISOString();
   const label = type === 'task' ? `Start "${task.title}"` : `Start ${type}`;
   const planned = type === 'task' ? null : (plannedMin || null);
   if (type === 'break') nova(note ? 'namaz' : 'break');
-  return act('startBlock', { type, task_id: task ? task.id : '', at, ...(planned ? { planned_min: planned } : {}), ...(note ? { note } : {}) }, note ? `Start ${note.toLowerCase()} break` : label, (d) => {
+  return act('startBlock', { type, task_id: task ? task.id : '', at, ...(earlierAt ? { earlier: true } : {}), ...(planned ? { planned_min: planned } : {}), ...(note ? { note } : {}) }, note ? `Start ${note.toLowerCase()} break` : label, earlierAt ? null : (d) => {
     if (!d.day || !d.day.checkin_at) return;
-    if (d.current) {
-      const cur = (d.log || []).find((b) => b.id === d.current.id);
-      if (cur) cur.end = at;
-      if (d.current.type === 'task' && type !== 'task') d.resume_task_id = d.current.task_id;
-    }
+    if (d.current && d.current.type === 'task' && type !== 'task') d.resume_task_id = d.current.task_id;
+    endAll(d, at); // everything running stops (both tasks, when two ran together)
     if (type === 'task') {
       d.resume_task_id = '';
       let p = (d.plan || []).find((t) => t.id === task.id);
       if (!p) {
-        p = { ...task, hours_today: task.estimate_h, is_top3: false, logged_today_min: 0 };
+        p = { ...task, hours_today: planHours(task), is_top3: false, logged_today_min: 0 };
         d.plan.push(p);
         d.open_tasks = (d.open_tasks || []).filter((t) => t.id !== task.id);
       }
-      p.estimate_locked = true;
+      if (!p.daily_h) p.estimate_locked = true;
       if (p.status === 'open') p.status = 'in_progress';
     }
     const b = { id: 'local-' + api.newRequestId().slice(0, 10), work_date: d.work_date, start: at, end: '', type,
@@ -118,12 +133,12 @@ function endCurrent(d, at) {
   d.current = null;
 }
 
-/** Stop the timer without starting anything else. */
-export function stopTimer() {
-  const at = api.serverNow().toISOString();
-  return act('stopTimer', { at }, 'Stop the timer', (d) => {
+/** Stop the timer without starting anything else. earlierAt: "I stopped earlier" — the time the person really stopped. */
+export function stopTimer(earlierAt) {
+  const at = earlierAt || api.serverNow().toISOString();
+  return act('stopTimer', { at, ...(earlierAt ? { earlier: true } : {}) }, 'Stop the timer', earlierAt ? null : (d) => {
     if (d.current && d.current.type === 'task') d.resume_task_id = d.current.task_id;
-    endCurrent(d, at);
+    endAll(d, at);
   });
 }
 
@@ -132,24 +147,123 @@ export function finishTask(task, outcome) {
   const at = api.serverNow().toISOString();
   nova('done');
   return act('finishTask', { task_id: task.id, outcome, at }, `Finish "${task.title}"`, (d) => {
-    if (d.current && d.current.type === 'task' && d.current.task_id === task.id) endCurrent(d, at);
+    const pair = d.together || [];
+    if (pair.length === 2 && pair.some((b) => b.task_id === task.id)) {
+      // Two tasks together: the other one carries on alone.
+      const other = pair.find((b) => b.task_id !== task.id);
+      endAll(d, at);
+      const blk = { ...other, id: 'local-' + api.newRequestId().slice(0, 10), start: at, end: '', share: 1, asked: false };
+      d.log = [...(d.log || []), blk];
+      d.current = blk;
+    } else if (d.current && d.current.type === 'task' && d.current.task_id === task.id) endCurrent(d, at);
     const p = (d.plan || []).find((t) => t.id === task.id);
     if (p) { p.status = 'done'; p.outcome = outcome; }
     if (d.resume_task_id === task.id) d.resume_task_id = '';
   });
 }
 
-/** "Yes, still working": the task timer carries on. */
+/** "Yes, still working": the task timer carries on (both tasks, when two run together). */
 export function stillWorking(blockId) {
   return act('stillWorking', { block_id: blockId }, 'Still working', (d) => {
-    if (d.current && d.current.id === blockId) { d.current.asked = false; d.current.ask_at = ''; }
+    [d.current, ...(d.together || [])].forEach((b) => { if (b) { b.asked = false; b.ask_at = ''; } });
   });
 }
 
-/** Minutes in a time block (a running block counts until now). */
+/**
+ * Work on two tasks together: one timer, its time split between both
+ * (split = percent for the first, 10 to 90; 70 means an hour counts 42 and 18 min).
+ * Shown at once; the server confirms it.
+ */
+export function startPair(a, b, split = 50) {
+  const missing = [a, b].find((t) => !hasHours(t));
+  if (missing) {
+    toast(`Choose an estimate for "${missing.title}" first (in Plan).`);
+    return Promise.resolve({ ok: false });
+  }
+  const at = api.serverNow().toISOString();
+  const shares = [split / 100, (100 - split) / 100];
+  return act('startPair', { task_ids: [a.id, b.id], split, at }, `Work on "${a.title}" and "${b.title}" together (${split}/${100 - split})`, (d) => {
+    if (!d.day || !d.day.checkin_at) return;
+    endAll(d, at);
+    d.resume_task_id = '';
+    d.together = [a, b].map((t, i) => {
+      let p = (d.plan || []).find((x) => x.id === t.id);
+      if (!p) {
+        p = { ...t, hours_today: planHours(t), is_top3: false, logged_today_min: 0 };
+        d.plan.push(p);
+        d.open_tasks = (d.open_tasks || []).filter((x) => x.id !== t.id);
+      }
+      if (p.status === 'open') p.status = 'in_progress';
+      const blk = { id: 'local-' + api.newRequestId().slice(0, 10), work_date: d.work_date, start: at, end: '', type: 'task',
+        task_id: t.id, task_title: t.title, source: 'timer', planned_min: null, over_min: 0, note: '', share: shares[i] };
+      d.log = [...(d.log || []), blk];
+      return blk;
+    });
+    d.current = d.together[1];
+  });
+}
+
+/** Stop one task's timer. With two tasks together, the other one carries on alone. */
+export function stopOne(task) {
+  const at = api.serverNow().toISOString();
+  return act('stopOne', { task_id: task.id, at }, `Stop "${task.title}"`, (d) => {
+    const pair = d.together || [];
+    if (pair.length === 2 && pair.some((b) => b.task_id === task.id)) {
+      const other = pair.find((b) => b.task_id !== task.id);
+      endAll(d, at);
+      const blk = { ...other, id: 'local-' + api.newRequestId().slice(0, 10), start: at, end: '', share: 1, asked: false };
+      d.log = [...(d.log || []), blk];
+      d.current = blk;
+    } else if (d.current && d.current.task_id === task.id) {
+      endCurrent(d, at);
+      d.resume_task_id = task.id;
+    }
+  });
+}
+
+/** Close every running block on this device's copy of the day. */
+function endAll(d, at) {
+  (d.log || []).forEach((b) => { if (!b.end) b.end = at; });
+  d.current = null;
+  d.together = [];
+}
+
+/**
+ * A button tapped on a phone notification (sw.js leaves it in the "webnova-act"
+ * cache): Yes, still working / Stop timer / Start timer. Sent with this
+ * person's own session. Old taps (over 5 minutes) are ignored.
+ */
+export async function runNotifyAction() {
+  if (!('caches' in window)) return;
+  let req = null;
+  try {
+    const c = await caches.open('webnova-act');
+    const res = await c.match('pending');
+    if (!res) return;
+    await c.delete('pending');
+    req = await res.json();
+  } catch (e) { return; }
+  if (!req || Date.now() - Number(req.at || 0) > 5 * 60000) return;
+  if (req.act === 'still') {
+    const r = await stillWorking(req.ref);
+    if (r.ok) toast('Your timer keeps running.');
+  } else if (req.act === 'stop') {
+    const r = await stopTimer();
+    if (r.ok) toast('Timer stopped.');
+  } else if (req.act === 'start') {
+    const find = (d) => d && [...(d.plan || []), ...(d.open_tasks || [])].find((t) => t.id === req.ref);
+    let t = find(getDay());
+    if (!t) { await loadDay(); t = find(getDay()); }
+    if (!t) { toast('That task is no longer open.'); return; }
+    const r = await startBlock('task', t);
+    if (r.ok) toast(`Timer started: ${t.title}`);
+  }
+}
+
+/** Minutes a time block counts for (a running block counts until now; two tasks together count half each). */
 export function blockMinutes(b, now) {
   const end = b.end ? new Date(b.end) : now;
-  return Math.max(0, (end - new Date(b.start)) / 60000);
+  return Math.max(0, (end - new Date(b.start)) / 60000) * (b.share > 0 && b.share < 1 ? b.share : 1);
 }
 
 // ---- Running timers and keeping devices in step ----------------------------------------

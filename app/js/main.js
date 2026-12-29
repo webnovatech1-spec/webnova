@@ -14,6 +14,7 @@
 import { setAnnouncements } from './announce.js';
 import * as api from './api.js';
 import { keepPushFresh } from './push.js';
+import { loadDay, runNotifyAction } from './day.js';
 import { store } from './store.js';
 import { h, mount, icon, toast, confirmDialog, brandLogo } from './ui.js';
 import { renderSignIn } from './views/signin.js';
@@ -101,6 +102,7 @@ function render() {
     return mount(root, h('div', { class: 'boot-splash' }, brandLogo(), h('span', null, 'Loading your day…')));
   }
 
+  // A new sign-up, or someone setting up again after a reset (resetup: no approval needed afterwards).
   if (me.status === 'pending' || (me.resetup && (me.setup_step || 0) < 6)) {
     const done = me.setup_step || 0;
     if (route === 'setup') {
@@ -116,9 +118,16 @@ function render() {
   return renderMember(root, app, route || 'today');
 }
 
+/** What decides which screens and menu a person sees. If it hasn't changed, the screen isn't redrawn after boot (1.13.1). */
+function shapeOf(me) {
+  if (!me) return '';
+  return JSON.stringify([me.id, me.status, me.setup_step, me.resetup, me.is_manager, me.can_approve, me.can_assign, me.role, me.name]);
+}
+
 async function refreshBoot() {
   if (!store.get('token')) return;
   try {
+    const before = shapeOf(app.me);
     const d = await api.read('boot');
     app.options = d.options;
     store.set('options', d.options);
@@ -129,8 +138,13 @@ async function refreshBoot() {
     if (d.me && !d.me.is_manager) setAnnouncements(d.announcements); // announce.js: the bar at the top
     if (!d.push_devices) store.set('pushToken', null);
     app.setMe(d.me);
-    render();
+    // 1.13.1: the screen already shows (from this device's saved copy) and is loading its own data,
+    // so only redraw when something that changes the screens or menu is different. Saves a whole
+    // extra trip to the server every time the app opens.
+    if (shapeOf(d.me) !== before) render();
     keepPushFresh();
+    notifyAction();
+    setTimeout(prefetch, 4000);
   } catch (e) {
     if (e.code === 'OFFLINE') { if (!app.me) render(); return; }
     if (e.code !== 'AUTH_REQUIRED' && e.code !== 'UPDATE_REQUIRED') toast(e.message, 'error');
@@ -213,6 +227,79 @@ api.events.addEventListener('update', () => {
   showUpdateBanner();
 });
 api.events.addEventListener('failed', (e) => toast(`Couldn't save "${e.detail.label}": ${e.detail.message}`, 'error'));
+
+// ---- 1.13.1: keeping screens in step ---------------------------------------------------------
+// Back in the app after a minute or more away: send waiting changes, then redraw the screen
+// so it fetches fresh data (it shows the saved copy at once, then the new one). Not while a
+// sheet or dialog is open, or while typing. Today refreshes itself (day.js).
+let hiddenAt = 0, syncWanted = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (syncWanted) { hiddenAt = 0; syncNow(); return; } // a notification came while away
+  if (!hiddenAt || Date.now() - hiddenAt < 60000) return;
+  hiddenAt = 0;
+  if (!app.me || !store.get('token')) return;
+  refreshBoot();
+  if (calm() && !onMemberToday()) render();
+});
+
+// A notification arrived (sw.js): something changed for this person (a new task, an approval,
+// a note, someone blocked, an announcement...). Fetch fresh data now instead of waiting for the
+// next refresh. While the app is in the background, wait until it's back; while a sheet is open
+// or someone is typing, try again every few seconds (up to a minute).
+let syncTimer = null;
+function syncNow(tries = 0) {
+  syncWanted = true;
+  if (document.hidden || !app.me || !store.get('token')) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    if (!calm()) { if (tries < 12) syncNow(tries + 1); else syncWanted = false; return; }
+    syncWanted = false;
+    try { await api.flush(); } catch { /* sent later */ }
+    refreshBoot(); // also brings new announcements
+    if (onMemberToday()) loadDay(); else render();
+  }, tries ? 5000 : 1500); // a short pause, so several notifications at once mean one refresh
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'webnova-sync') syncNow();
+    if (e.data && e.data.type === 'webnova-act') notifyAction();
+  });
+}
+
+// 1.13.3: a button tapped on a phone notification (sw.js): Yes, still working / Stop timer / Start timer.
+function notifyAction() {
+  if (app.me && app.me.status === 'active' && !app.me.is_manager && store.get('token')) runNotifyAction();
+}
+
+function onMemberToday() { return app.me && !app.me.is_manager && (parts()[0] || 'today') === 'today'; }
+/** Nothing open that a redraw would disturb. */
+function calm() {
+  const a = document.activeElement;
+  const typing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
+  return !typing && !document.querySelector('#overlay-root .backdrop, #overlay-root .sheet, dialog[open]');
+}
+
+// The main tabs' data, fetched quietly a few seconds after the app opens, one at a time,
+// and saved under the same names the screens use. So the first tap on a tab shows recent
+// data at once. At most every 10 minutes; never on a slow or data-saving connection.
+const PREFETCH = {
+  manager: [['mgrBoard', 'cache:mgrBoard'], ['mgrTasks', 'cache:mgrTasks'], ['mgrTeam', 'cache:mgrTeam'], ['mgrReviews', 'cache:mgrReviews'], ['mgrPeople', 'cache:mgrPeople']],
+  member: [['getProgress', 'cache:progress']]
+};
+async function prefetch() {
+  const c = navigator.connection;
+  if (document.hidden || !app.me || (c && (c.saveData || /2g/.test(c.effectiveType || '')))) return;
+  const last = store.get('prefetchAt', 0);
+  if (Date.now() - last < 10 * 60000) return;
+  store.set('prefetchAt', Date.now());
+  const route = parts()[0] || '';
+  for (const [action, key] of PREFETCH[app.me.is_manager ? 'manager' : 'member']) {
+    if (document.hidden || !store.get('token')) return;
+    if (route && key.toLowerCase().includes(route.toLowerCase())) continue; // the open screen loads its own
+    try { store.set(key, await api.read(action)); } catch { return; }
+  }
+}
 
 // ---- Start ---------------------------------------------------------------------------------
 applyPersonalStyle();

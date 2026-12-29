@@ -10,11 +10,15 @@
  *  - Projects belong to the people on them: pickers show a person only their
  *    own projects (filter()), and the manager's quick "New project" is made
  *    for the people ticked in the form.
- *  - quickProject(): "New project" inside the manager's Assign form: name,
+ *  - quickProject(): "New project" inside the Add task and Assign forms (deadline and hours budget optional): name,
  *    client and type, saved at once and chosen in the list.
  *  - projectList() and projectSheet(): the manager's project overview and
  *    the add/edit form, used in the Projects tab (tasks.js), with an optional
- *    deadline and hours budget per project.
+ *    deadline, hours budget and "about X h a day" per project.
+ *  - hoursPicker() (1.13.4): a task's time as a total estimate, or "about X h
+ *    a day" for long work with no fixed total; dailyText() writes it out.
+ *  - stepsEditor() and stepsText() (1.13.4): a short checklist inside a task
+ *    ("3 of 5 steps"), for the person doing it and for the manager.
  */
 import { h, chips, field, icon, openSheet, toast } from './ui.js';
 import { store } from './store.js';
@@ -154,10 +158,16 @@ export function quickProject(onAdded, { member = false, people = null } = {}) {
   const name = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Project name' });
   const client = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Client (optional)' });
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: 'client' });
+  // 1.13.1: deadline and hours budget here too (both optional), as in the full project form.
+  const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()), 'aria-label': 'Deadline (optional)' });
+  const budget = h('input', { class: 'input', type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'e.g. 40', 'aria-label': 'Hours budget (optional)' });
+  const daily = h('input', { class: 'input', type: 'number', min: '0.25', max: '12', step: '0.25', inputmode: 'decimal', placeholder: 'e.g. 2', 'aria-label': 'About how many hours a day (optional)' });
+  const plan = h('div', { class: 'row-2' }, field('Deadline (optional)', due), field('Hours budget (optional)', budget));
+  const perDay = field('About how many hours a day? (optional)', daily, 'For long work with no fixed total.');
   const err = h('p', { class: 'form-error', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-small' }, 'Add project');
   // A member's new project waits for approval; they can add tasks to it meanwhile (those wait too).
-  const box = h('div', { class: 'ai-box', hidden: true }, field('New project', name), client, type.el,
+  const box = h('div', { class: 'ai-box', hidden: true }, field('New project', name), client, type.el, plan, perDay,
     member ? h('p', { class: 'small muted' }, 'It waits for approval. You can add tasks to it now; they wait too.') : null,
     err, h('div', { class: 'row-actions' }, save));
   const open = h('button', { type: 'button', class: 'btn-link small' }, '+ New project');
@@ -170,9 +180,10 @@ export function quickProject(onAdded, { member = false, people = null } = {}) {
     if (!member && !members.length) { err.textContent = 'Tick who the task is for first: the project will be theirs.'; return; }
     save.disabled = true;
     try {
-      const r = await api.send(member ? 'addProject' : 'mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get(), ...(member ? {} : { members }) });
+      const r = await api.send(member ? 'addProject' : 'mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get(),
+        due_date: due.value, budget_h: budget.value.trim(), daily_h: daily.value.trim(), ...(member ? {} : { members }) });
       onAdded(r.project);
-      name.value = ''; client.value = '';
+      name.value = ''; client.value = ''; due.value = ''; budget.value = ''; daily.value = '';
       box.hidden = true; open.textContent = '+ New project';
     } catch (e) { err.textContent = e.message; }
     save.disabled = false;
@@ -193,8 +204,10 @@ export function mergeProject(data, p) {
  * with a label when the budget is nearly used (90%) or over, or the deadline passed.
  */
 function budgetLine(p, s) {
-  if (!p.budget_h && !p.due_date) return null;
+  if (!p.budget_h && !p.due_date && !p.daily_h) return null;
   const bits = [], pills = [];
+  // 1.13.4: about X h a day, with today's hours on it (and the total when there is no budget).
+  if (p.daily_h) bits.push(dailyText(p.daily_h, (s.hours_today || 0) * 60, p.budget_h ? 0 : (s.hours_total || 0) * 60));
   if (p.budget_h) {
     const used = s.hours_total || 0, pct = used / p.budget_h;
     bits.push(`${fmtHours(used)} of ${fmtHours(p.budget_h)} used`);
@@ -252,6 +265,7 @@ export function projectSheet(p, onSaved, people = []) {
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: p ? p.type : 'client' });
   const due = h('input', { class: 'input', type: 'date', value: p && p.due_date ? p.due_date : '' });
   const budget = h('input', { class: 'input', type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'For example 40', value: p && p.budget_h ? String(p.budget_h) : '' });
+  const daily = h('input', { class: 'input', type: 'number', min: '0.25', max: '12', step: '0.25', inputmode: 'decimal', placeholder: 'For example 2', value: p && p.daily_h ? String(p.daily_h) : '' });
   const archivedInput = h('input', { type: 'checkbox', class: 'switch-input', checked: !!(p && p.archived) });
   const archived = p ? h('label', { class: 'switch inline-label' }, archivedInput, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Archived') : null;
   const err = h('p', { class: 'form-error', role: 'alert' });
@@ -260,6 +274,7 @@ export function projectSheet(p, onSaved, people = []) {
     body: [field('Project name', name), field('Client (optional)', client), type.el,
       h('p', { class: 'field-hint' }, 'Client: work for a client (counts as client hours). Internal: our own work. Learning: courses and practice. Other: anything else.'),
       field('Deadline (optional)', due), field('Hours budget (optional)', budget, 'All hours logged on the project count against it. You get a warning at 90%.'),
+      field('About how many hours a day? (optional)', daily, 'For long work with no fixed total. The list shows the hours on it today and in total.'),
       pickPeople ? field('Who this project is for', pickPeople, 'The project belongs to these people: only they see it and get tasks in it. Usually one person.') : null,
       archived, err],
     actions: [{ label: 'Cancel' }, {
@@ -269,7 +284,7 @@ export function projectSheet(p, onSaved, people = []) {
         if (pickPeople && !on.size && !archivedInput.checked) { err.textContent = 'Please tick who this project is for (at least one person).'; return false; }
         try {
           const r = await api.send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
-            type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim(),
+            type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim(), daily_h: daily.value.trim(),
             ...(pickPeople ? { members: [...on] } : {}) });
           onSaved(r.project);
           toast(p ? 'Project saved.' : 'Project added.');
@@ -307,4 +322,125 @@ export function estimatePicker({ label = 'Estimate', value = null } = {}) {
     /** A message when "Other" is chosen but the amount isn't valid; '' otherwise. */
     check: () => (pick.get() === 'other' && typed() === null ? 'Type the estimate in hours: quarter hours from 0.25 to 40 (for example 1.5 or 12).' : '')
   };
+}
+
+// ---- Total time, or about X hours a day (1.13.4) ----------------------------------------------
+
+const DAILY_PRESETS = [0.5, 1, 2, 3, 4];
+
+/**
+ * hoursPicker({ estimate, daily, optional }) → { el, get(), check() }
+ * Two ways to say how long a task takes:
+ *  - Total time: the usual estimate (0.5 h to 40 h).
+ *  - About X h a day: for long work with no fixed total (for example weeks of
+ *    profile work). No estimate is needed; each day's plan starts at X hours,
+ *    and all the time spent on it adds up.
+ * get() → { estimate_h, daily_h } ('' for the one not used, or when nothing is chosen).
+ */
+export function hoursPicker({ estimate = null, daily = null, optional = false } = {}) {
+  const isDaily = daily !== null && daily !== undefined && daily !== '';
+  const total = estimatePicker({ label: optional ? 'Estimate (optional)' : 'Estimate', value: isDaily ? null : estimate });
+  const custom = isDaily && !DAILY_PRESETS.includes(Number(daily));
+  const box = h('input', { class: 'input input-num', type: 'number', min: '0.25', max: '12', step: '0.25', inputmode: 'decimal',
+    'aria-label': 'Hours a day', placeholder: 'Hours', value: custom ? String(daily) : '' });
+  const other = h('div', { class: 'row-inline', hidden: !custom }, box, h('span', { class: 'small muted' }, 'hours a day (quarter hours, up to 12)'));
+  const perDay = chips({ label: 'About how many hours a day?', value: custom ? 'other' : (isDaily ? Number(daily) : null),
+    options: [...DAILY_PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), { key: 'other', label: 'Other' }],
+    onChange: (v) => { other.hidden = v !== 'other'; if (v === 'other') box.focus(); } });
+  const dailyBox = h('div', { class: 'stack-s' }, perDay.el, other,
+    h('p', { class: 'field-hint' }, 'For long work with no fixed total. Each day\'s plan starts with these hours, and all the time spent on it adds up.'));
+  const mode = chips({ label: 'How long?', value: isDaily ? 'daily' : 'total',
+    options: [{ key: 'total', label: 'Total time' }, { key: 'daily', label: 'Hours a day' }],
+    onChange: (v) => { total.el.hidden = v !== 'total'; dailyBox.hidden = v !== 'daily'; } });
+  total.el.hidden = isDaily; dailyBox.hidden = !isDaily;
+  const typed = () => { const n = Number(box.value); return box.value !== '' && n >= 0.25 && n <= 12 && Math.round(n * 4) === n * 4 ? n : null; };
+  const dailyValue = () => (perDay.get() === 'other' ? typed() : perDay.get());
+  return {
+    el: h('div', { class: 'stack-s' }, mode.el, total.el, dailyBox),
+    get() {
+      if (mode.get() === 'daily') { const v = dailyValue(); return { estimate_h: '', daily_h: v === null ? '' : v }; }
+      const v = total.get(); return { estimate_h: v === null ? '' : v, daily_h: '' };
+    },
+    /** A message when the chosen amount isn't valid yet; '' otherwise. */
+    check() {
+      if (mode.get() === 'daily') return perDay.get() === 'other' && typed() === null ? 'Type the hours a day: quarter hours from 0.25 to 12 (for example 1.5).' : '';
+      return total.check();
+    }
+  };
+}
+
+/** "About 2 h a day · 1 h 30 m today · 34 h in total" for a task or project with hours a day. */
+export function dailyText(daily, todayMin, totalMin) {
+  const bits = [`About ${fmtHours(daily)} a day`];
+  if (todayMin) bits.push(`${fmtHours(Math.round(todayMin / 6) / 10)} today`);
+  if (totalMin) bits.push(`${fmtHours(Math.round(totalMin / 6) / 10)} in total`);
+  return bits.join(' · ');
+}
+
+// ---- Steps: a short checklist inside a task (1.13.4, Tasks.gs taskSteps) ------------------------------
+
+/** "2 of 5 steps", or '' when the task has none. */
+export function stepsText(steps) {
+  const list = steps || [];
+  return list.length ? `${list.filter((s) => s.d).length} of ${list.length} steps` : '';
+}
+
+/**
+ * A small button for a task's steps: "2 of 5 steps" (or "Add steps" when
+ * offerAdd and there are none). It opens the checklist in a sheet.
+ * Returns null when there are no steps and offerAdd is false.
+ */
+export function stepsButton(task, { onSaved, offerAdd = false } = {}) {
+  const label = stepsText(task.steps);
+  if (!label && !offerAdd) return null;
+  return h('button', { type: 'button', class: 'btn-link small steps-link', 'aria-label': label ? `Steps of "${task.title}": ${label}` : `Add steps to "${task.title}"`,
+    onclick: (e) => { e.stopPropagation(); openSheet({ title: task.title, body: [stepsEditor(task, { onSaved })], actions: [{ label: 'Done', kind: 'primary' }] }); } },
+  icon('tasks', 14), label || 'Add steps');
+}
+
+/**
+ * The checklist of one task: tick a step, add one (Enter or Add), or remove one.
+ * Each change is saved at once (it needs a connection); onSaved(steps) is told
+ * the saved list. No approval: steps are how the work goes, not what it is.
+ */
+export function stepsEditor(task, { onSaved } = {}) {
+  let steps = (task.steps || []).map((s) => ({ ...s }));
+  let saving = false;
+  const head = h('p', { class: 'small muted' });
+  const list = h('ul', { class: 'steps' });
+  const input = h('input', { class: 'input', type: 'text', maxlength: '80', 'aria-label': 'New step', placeholder: 'Add a step, for example "Set up SSL"' });
+  const addBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-small' }, icon('plus', 16), 'Add');
+
+  const save = async (next) => {
+    if (saving) return;
+    saving = true;
+    const before = steps;
+    steps = next; draw(); // show it at once
+    try {
+      const r = await api.send('taskSteps', { task_id: task.id, steps: next });
+      steps = r.steps; task.steps = r.steps;
+      if (onSaved) onSaved(r.steps);
+    } catch (e) { steps = before; toast(e.message, 'error'); }
+    saving = false; draw();
+  };
+
+  function draw() {
+    head.textContent = steps.length ? `${stepsText(steps)} done.` : 'Optional: break the task into small steps and tick them off as you go.';
+    list.replaceChildren(...steps.map((s, i) => h('li', { class: 'step' + (s.d ? ' step-done' : '') },
+      h('label', { class: 'step-label' },
+        h('input', { type: 'checkbox', checked: s.d, onchange: (e) => save(steps.map((x, j) => (j === i ? { ...x, d: e.target.checked } : x))) }),
+        h('span', null, s.t)),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-small', 'aria-label': `Remove step "${s.t}"`, onclick: () => save(steps.filter((_, j) => j !== i)) }, icon('close', 14)))));
+    input.disabled = addBtn.disabled = steps.length >= 20;
+  }
+  const add = () => {
+    const t = input.value.trim();
+    if (!t) return;
+    input.value = '';
+    save([...steps, { t, d: false }]);
+  };
+  addBtn.addEventListener('click', add);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  draw();
+  return h('div', { class: 'steps-box' }, h('p', { class: 'field-label' }, 'Steps'), head, list, h('div', { class: 'row-inline steps-add' }, input, addBtn));
 }
