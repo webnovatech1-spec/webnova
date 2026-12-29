@@ -24,16 +24,19 @@
  *  - Once the day has started, any open task can be started in one tap
  *    (startTask: it joins today's plan; one with no estimate asks for one).
  *    Work mode folds the other open tasks away under "Other open tasks".
+ *  - A task with "about X h a day" (1.13.4) needs no estimate: it shows
+ *    "About 2 h a day · 1 h today · 34 h in total" and only "Hours today".
+ *  - A task with steps (1.13.4) shows "2 of 5 steps"; tap it to tick them.
  */
 import { h, mount, card, empty, icon, toast, chips, openSheet } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, fmtMoney, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
-import { slotText, estimatePicker } from '../projects.js';
-import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock, stopTimer, finishTask, stillWorking, nova } from '../day.js';
-import { addTaskSheet, blockSheet, leaveSheet, switchSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
-import { wrapMode, confirmCard } from './wrapup.js';
+import { slotText, estimatePicker, dailyText, stepsButton } from '../projects.js';
+import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock, startPair, stopTimer, stopOne, finishTask, stillWorking, nova, hasHours, planHours, keepSteps } from '../day.js';
+import { addTaskSheet, blockSheet, leaveSheet, switchSheet, splitPicker, fixTimerSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
+import { wrapMode, confirmCard, gapsCard } from './wrapup.js';
 import { weekendCards } from './weekend.js';
 import { todayBuddy } from '../mascot.js';
 
@@ -142,7 +145,7 @@ function view(d, app) {
     const mode = modeFor(d);
     parts.push(modeSwitch(d, mode));
     if (mode === 'plan') parts.push(confirmCard(d), ...planMode(d, app, false));
-    else if (mode === 'wrap') parts.push(wrapMode(d));
+    else if (mode === 'wrap') parts.push(gapsCard(d), wrapMode(d)); // 1.13.3: time not logged, then the wrap-up
     else parts.push(...workMode(d, app));
   }
   parts.push(prevDayCard(d, app));
@@ -206,12 +209,17 @@ function taskMeta(t, withLogged) {
   if (t.review_status === 'revisions' && t.status !== 'done') bits.push(h('span', { class: 'pill pill-warn' }, 'Revisions needed'));
   if (t.priority === 'urgent') bits.push(h('span', { class: 'pill pill-alert' }, 'Urgent'));
   if (t.priority === 'high') bits.push(h('span', { class: 'pill pill-warn' }, 'High'));
-  if (t.estimate_h === null || t.estimate_h === undefined) bits.push(h('span', { class: 'pill pill-warn' }, 'Needs an estimate'));
-  if (t.ai_estimate && (t.estimate_h === null || t.estimate_h === undefined)) bits.push(aiHint(t));
+  // About X h a day (1.13.4): no estimate needed; shows today's and all the time on it.
+  if (t.daily_h) bits.push(h('span', { class: 'pill pill-accent' }, dailyText(t.daily_h, withLogged ? t.logged_today_min : 0, t.total_min)));
+  else if (t.estimate_h === null || t.estimate_h === undefined) bits.push(h('span', { class: 'pill pill-warn' }, 'Needs an estimate'));
+  if (t.ai_estimate && !hasHours(t)) bits.push(aiHint(t));
   if (t.assigned_by_name) bits.push(`From ${t.assigned_by_name}`);
   if (t.carryover_count) bits.push(`Carried over ${t.carryover_count} day${t.carryover_count === 1 ? '' : 's'}`);
-  if (withLogged && t.logged_today_min) bits.push(`${fmtMin(t.logged_today_min)} today`);
+  if (withLogged && t.logged_today_min && !t.daily_h) bits.push(`${fmtMin(t.logged_today_min)} today`);
   if (t.left_h && t.status !== 'done') bits.push(`About ${fmtMin(t.left_h * 60)} left`);
+  // 1.13.4: its checklist, "2 of 5 steps" (tap to tick). Steps are added in My tasks.
+  const steps = stepsButton(t, { onSaved: (s) => keepSteps(t.id, s) });
+  if (steps) bits.push(steps);
   const out = [];
   bits.forEach((b, i) => { if (i) out.push(' · '); out.push(b); });
   return h('p', { class: 'task-meta' }, out);
@@ -262,7 +270,8 @@ function planItem(t, d, app) {
     })
   }, icon('close', 18));
 
-  const estimate = t.estimate_locked
+  // About X h a day: there is no estimate to choose (only today's hours, below).
+  const estimate = t.daily_h ? null : t.estimate_locked
     ? h('p', { class: 'small muted' }, `Estimate ${fmtHours(t.estimate_h)} · locked because work has started`)
     : presetRow('Estimate', t.estimate_h, (v) => act('planChange', { op: 'update', task_id: t.id, estimate_h: v }, `Estimate for "${t.title}"`, (dd) => {
       const x = findIn(dd, t.id);
@@ -325,7 +334,7 @@ const dayRunning = (d) => !!(d && d.day && d.day.checkin_at && !d.day.checkout_a
  * with no estimate asks for one first, because estimates lock when work starts.
  */
 export function startTask(t) {
-  if (t.estimate_h !== null && t.estimate_h !== undefined) return startBlock('task', t);
+  if (hasHours(t)) return startBlock('task', t);
   const est = estimatePicker({ label: 'Estimate' });
   const err = h('p', { class: 'form-error', role: 'alert' });
   openSheet({
@@ -355,7 +364,7 @@ function openItem(t, d) {
         type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'add-' + t.id,
         onclick: () => act('planChange', { op: 'add', task_id: t.id }, `Add "${t.title}" to today`, (dd) => {
           dd.open_tasks = (dd.open_tasks || []).filter((x) => x.id !== t.id);
-          dd.plan = [...(dd.plan || []), { ...t, hours_today: t.estimate_h, is_top3: false, logged_today_min: 0 }];
+          dd.plan = [...(dd.plan || []), { ...t, hours_today: planHours(t), is_top3: false, logged_today_min: 0 }];
         })
       }, icon('plus', 16), 'Add to today')));
 }
@@ -516,8 +525,13 @@ function nowCard(d, app) {
         type: 'button', class: 'btn btn-ghost btn-block now-pick-btn', 'data-key': 'pick-' + t.id, onclick: () => startBlock('task', t)
       }, icon(t.is_top3 ? 'star' : 'play', 18, !!t.is_top3), h('span', null, t.title)))) : null,
       h('div', { class: 'now-actions' }, quick,
-        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => addTaskSheet(app) }, icon('plus', 18), 'Add task')));
+        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => addTaskSheet(app) }, icon('plus', 18), 'Add task'),
+        // 1.13.3: forgot the timer? Start it from a time in the past.
+        h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'fix-timer', onclick: () => fixTimerSheet(app) }, icon('clock', 18), 'Forgot to start?')));
   }
+
+  // Two tasks together: one timer, its time split between both.
+  if (d.together && d.together.length === 2) return pairCard(d, app, d.together, all, quick);
 
   const what = onNamaz ? 'Namaz break' : TYPE_LABEL[cur.type];
   const title = cur.type === 'task' ? (cur.task_title || 'Task') : what;
@@ -546,8 +560,64 @@ function nowCard(d, app) {
     h('div', { class: 'now-actions' },
       curTask ? h('button', { type: 'button', class: 'btn btn-primary', 'data-key': 'done-now', onclick: () => doneSheet(curTask) }, icon('check', 18), 'Done') : null,
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'switch', onclick: () => switchSheet(app) }, icon('switch', 18), 'Switch task'),
+      // Working on a second task at the same time: the timer's time is split between both.
+      curTask ? h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'pair', onclick: () => switchSheet(app, curTask) }, icon('plus', 18), 'Second task') : null,
       quick,
+      // 1.13.3: started or stopped earlier than the timer says.
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'fix-timer', onclick: () => fixTimerSheet(app) }, icon('clock', 18), 'Fix times'),
       h('button', { type: 'button', class: 'btn btn-ghost btn-stop', 'data-key': 'stop', onclick: () => stopTimer() }, icon('stop', 18), 'Stop timer')));
+}
+
+/**
+ * The timer card while two tasks run together: one clock, the time split
+ * equally between both. Each task has its own Done and Stop; when one ends,
+ * the other carries on alone with the full time.
+ */
+function pairCard(d, app, pair, all, quick) {
+  const start = pair[0].start;
+  const saving = pair.some((b) => b.id.startsWith('local-'));
+  const ask = pair.find((b) => b.ask_at) || null;
+  const names = pair.map((b) => b.task_title || 'Task');
+  const pct = (b) => Math.round((b.share > 0 && b.share < 1 ? b.share : 0.5) * 100);
+  const tasks = pair.map((b) => all.find((x) => x.id === b.task_id) || { id: b.task_id, title: b.task_title || 'Task' });
+  const row = (b, i) => {
+    const t = tasks[i];
+    return h('li', { class: 'pair-item' },
+      h('span', { class: 'pair-title' }, h('span', { class: 'pill pill-accent pair-pct' }, `${pct(b)}%`), ' ', t.title),
+      h('span', { class: 'pair-btns' },
+        h('button', { type: 'button', class: 'btn btn-small btn-primary', 'data-key': 'pair-done-' + t.id, onclick: () => doneSheet(t) }, icon('check', 16), 'Done'),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'pair-stop-' + t.id, onclick: () => stopOne(t) }, icon('stop', 16), 'Stop')));
+  };
+  return h('section', { class: 'now-card now-running', 'aria-label': 'Now working on' },
+    h('p', { class: 'eyebrow' }, icon('switch', 16), ' Two tasks together'),
+    h('ul', { class: 'plain-list pair-list' }, pair.map(row)),
+    h('p', { class: 'now-timer', 'data-since': start, role: 'timer' }, fmtElapsed(serverNow() - new Date(start))),
+    h('p', { class: 'muted small' }, `Since ${fmtTime(start)} · the time is split ${pct(pair[0])}/${pct(pair[1])}${saving ? ' · saving…' : ''}`),
+    ask && !saving ? h('div', { class: 'still-ask', role: 'alert', 'data-ask-at': ask.asked ? new Date(0).toISOString() : ask.ask_at, hidden: true },
+      h('p', null, h('strong', null, `Still working on ${names[0]} and ${names[1]}?`)),
+      h('p', { class: 'small muted' }, 'With no answer, the timer stops soon, at the time this was asked, and it is noted in your day log.'),
+      h('div', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn btn-primary', 'data-key': 'still-yes', onclick: () => stillWorking(ask.id) }, 'Yes, still working'),
+        h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'still-stop', onclick: () => stopTimer() }, 'Stop the timer'))) : null,
+    h('div', { class: 'now-actions' },
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'split', disabled: saving, onclick: () => splitSheet(tasks, pct(pair[0])) }, icon('edit', 18), 'Change split'),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'switch', onclick: () => switchSheet(app) }, icon('switch', 18), 'Switch task'),
+      quick,
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-key': 'fix-timer', disabled: saving, onclick: () => fixTimerSheet(app) }, icon('clock', 18), 'Fix times'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-stop', 'data-key': 'stop', onclick: () => stopTimer() }, icon('stop', 18), 'Stop both')));
+}
+
+/** Change how two tasks together share the time. The new split counts from now; time already logged keeps the old one. */
+function splitSheet(tasks, current) {
+  const pick = splitPicker(tasks[0].title, `"${tasks[1].title}"`, current);
+  openSheet({
+    title: 'Change the split',
+    body: [pick.el, h('p', { class: 'field-hint' }, 'The new split counts from now. Time already logged keeps the split it had.')],
+    actions: [{ label: 'Cancel' }, { label: 'Save', kind: 'primary', onClick: () => {
+      if (pick.get() !== current) startPair(tasks[0], tasks[1], pick.get());
+      return true;
+    } }]
+  });
 }
 
 /** Finish the running task from the timer card: one line on what changed, as in the wrap-up. */
@@ -571,13 +641,15 @@ function doneSheet(task) {
 }
 
 function planListWork(d, app) {
-  const curTask = d.current && d.current.type === 'task' ? d.current.task_id : '';
+  // The running task (both, when two run together) shows "Running".
+  const runIds = (d.together && d.together.length === 2) ? d.together.map((b) => b.task_id)
+    : (d.current && d.current.type === 'task' ? [d.current.task_id] : []);
   const plan = byTop3(d.plan);
   const row = (t) => h('li', { class: 'task' + (t.is_top3 ? ' task-top3' : '') },
     h('div', { class: 'task-row' },
       t.is_top3 ? h('span', { class: 'star on star-static', title: 'Top 3' }, icon('star', 20, true), h('span', { class: 'sr-only' }, 'Top 3')) : null,
       taskText(t, true),
-      t.id === curTask ? h('span', { class: 'pill pill-accent' }, 'Running')
+      runIds.includes(t.id) ? h('span', { class: 'pill pill-accent' }, 'Running')
         : isOpenTask(t) ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'start-' + t.id, onclick: () => startBlock('task', t) }, icon('play', 16), 'Start')
           : h('span', { class: 'pill' }, 'Done')),
     stuckWarning(t, d, app));

@@ -1,8 +1,9 @@
 /*
  * me.js — The member's Me tab.
  *
- * Profile, working hours (read-only: only the manager changes them; a
- * change shows the date the new hours start), my leave (days this month
+ * Profile, working hours (only the manager changes them; a change shows
+ * the date the new hours start; "Request a change" asks the manager for
+ * different hours on one day or new usual hours, see hoursRequests), my leave (days this month
  * and this year, their own only), what
  * the Today screen shows (blocks on and off), goals, reminders, sharing
  * and accent colour, light or dark theme, Nova the planet buddy on or off, the weekly AI tip on or off (only
@@ -14,10 +15,10 @@
  */
 import { announceHistory } from '../announce.js';
 import * as api from '../api.js';
-import { h, mount, card, icon, chips, openSheet, toast } from '../ui.js';
+import { h, mount, card, icon, chips, openSheet, toast, field } from '../ui.js';
 import { store } from '../store.js';
 import { pageHeader } from './shell.js';
-import { fmtHHMM, fmtDay } from '../fmt.js';
+import { fmtHHMM, fmtDay, halfHours, dateKey, addDaysKey } from '../fmt.js';
 import { notesSheet } from './sheets.js';
 import { STEP_FORMS } from './setup.js';
 import { pushCard } from '../push.js';
@@ -66,7 +67,7 @@ export function renderMe(app) {
         `These hours start on ${fmtDay(u.hours_change.from)}. Until then: ${fmtHHMM(u.hours_change.now.shift_start)} – ${fmtHHMM(u.hours_change.now.shift_end)}, ${list(u.hours_change.now.working_days)}.`)) : null,
       (u.day_hours || []).map((x) => h('p', { class: 'notice-warn small card-note' }, icon('clock', 16),
         h('span', null, `On ${fmtDay(x.date)} only: ${fmtHHMM(x.shift_start)} – ${fmtHHMM(x.shift_end)}, break ${fmtHHMM(x.break_start)} (${x.break_minutes} min).`))),
-      h('p', { class: 'small muted' }, 'Ask your manager if your hours change.')),
+      hoursRequests(app)),
     leaveCard(),
     card(null, head('My Today screen', 4),
       h('ul', { class: 'plain-list' }, blocks.map((b) => {
@@ -118,6 +119,76 @@ function tipsCard(app) {
   });
   return card('Weekly tip', sw.el,
     h('p', { class: 'small muted' }, 'At the end of the week, one short tip from your own patterns, shown in "Your week". Some drafts and tips are created with AI using anonymised data. AI never decides your score.'));
+}
+
+// ---- Hours change requests (Team.gs) ----
+// The member asks for different hours on one day, or new usual hours from a date.
+// Only the manager approves; until then the old hours stay. Declined ones show the
+// manager's reason here for 14 days.
+const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const REQ_STATUS = { pending: 'Waiting for your manager', approved: 'Approved', declined: 'Not approved' };
+
+function hoursRequests(app) {
+  const KEY = 'cache:myHoursRequests';
+  const box = h('div', { class: 'stack-tight' });
+  const shift = (x) => `${fmtHHMM(x.shift_start)} – ${fmtHHMM(x.shift_end)}, break ${fmtHHMM(x.break_start)} (${x.break_minutes} min)`;
+
+  const cancel = async (r) => {
+    try { const res = await api.send('cancelHoursRequest', { id: r.id }); store.set(KEY, res.requests); draw(res.requests); toast('Request cancelled.'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+
+  const draw = (list) => mount(box,
+    (list || []).map((r) => h('div', { class: 'hours-req' },
+      h('p', { class: 'small' }, h('strong', null, r.kind === 'day' ? `${fmtDay(r.date)} only` : `From ${fmtDay(r.date)}`), ': ', shift(r),
+        r.kind === 'from' ? ` · ${r.working_days.join(', ')}` : ''),
+      h('p', { class: 'small' }, h('span', { class: 'pill' + (r.status === 'approved' ? ' pill-accent' : r.status === 'declined' ? ' pill-muted' : ' pill-warn') }, REQ_STATUS[r.status] || r.status),
+        r.status === 'declined' && r.decline_reason ? h('span', { class: 'muted' }, ` "${r.decline_reason}"`) : null,
+        r.status === 'pending' ? h('button', { type: 'button', class: 'link-btn', onclick: () => cancel(r) }, ' Cancel request') : null))),
+    h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn btn-ghost btn-small', 'data-key': 'req-hours',
+      onclick: () => requestSheet(app, (l) => { store.set(KEY, l); draw(l); }) }, icon('clock', 16), 'Request a change')),
+    h('p', { class: 'small muted' }, 'Your manager approves changes. Until then your hours stay the same.'));
+
+  draw(store.get(KEY));
+  api.read('myHoursRequests').then((r) => { store.set(KEY, r.requests); draw(r.requests); }).catch(() => { /* cached list stays */ });
+  return box;
+}
+
+/** The request form: just one day, or new usual hours from a date. */
+function requestSheet(app, done) {
+  const u = app.me;
+  const times = halfHours();
+  const sel = (value, label) => h('select', { class: 'input', 'aria-label': label }, times.map((t) => h('option', { value: t, selected: t === value }, fmtHHMM(t))));
+  const today = dateKey(api.serverNow());
+  const kind = chips({ label: 'What changes', value: 'day', options: [{ key: 'day', label: 'Just one day' }, { key: 'from', label: 'My usual hours' }],
+    onChange: (v) => { daysBox.hidden = v !== 'from'; dateField.querySelector('label').textContent = v === 'day' ? 'Day' : 'The new hours start on'; date.max = addDaysKey(today, v === 'day' ? 60 : 90); } });
+  const date = h('input', { class: 'input', type: 'date', min: today, max: addDaysKey(today, 60), value: addDaysKey(today, 1) });
+  const dateField = field('Day', date);
+  const start = sel(u.shift_start, 'Shift start'), end = sel(u.shift_end, 'Shift end'), brk = sel(u.break_start, 'Break starts');
+  const len = chips({ label: 'Break length', options: [30, 45, 60].map((m) => ({ key: m, label: `${m} min` })), value: Number(u.break_minutes) || 60 });
+  const days = chips({ label: 'Working days', options: WEEK_DAYS.map((d) => ({ key: d, label: d })), value: u.working_days || [], multi: true });
+  const daysBox = h('div', { hidden: true }, days.el);
+  const why = h('textarea', { class: 'input', rows: '2', maxlength: '300', placeholder: 'For example: a doctor\'s appointment in the morning' });
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  openSheet({
+    title: 'Request different hours',
+    body: [kind.el, dateField, h('div', { class: 'two-col' }, field('Shift start', start), field('Shift end', end)),
+      field('Break starts', brk), len.el, daysBox, field('Why (optional)', why, 'Only your manager sees this.'), err],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Send request', kind: 'primary', onClick: async () => {
+        err.textContent = '';
+        if (!date.value) { err.textContent = 'Please choose the day.'; return false; }
+        const k = kind.get();
+        try {
+          const r = await api.send('requestHours', { kind: k, date: date.value, shift_start: start.value, shift_end: end.value, break_start: brk.value,
+            break_minutes: len.get(), working_days: k === 'from' ? days.get() : undefined, reason: why.value.trim() });
+          done(r.requests);
+          toast('Sent to your manager. You\'ll get a notification when they decide.');
+          return true;
+        } catch (e) { err.textContent = e.message; return false; }
+      }
+    }]
+  });
 }
 
 /** My leave: days this month and this year. Shows the last-known numbers at once, then refreshes. */

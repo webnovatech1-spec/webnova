@@ -11,11 +11,18 @@
  * never sees their own items here: those go to the manager.
  * Only the facts needed to decide are shown (title, person, project,
  * estimate, due date, time slot). Nothing private.
+ * The manager also sees hours change requests here (asked hours, the hours
+ * now, and the person's reason). The deputy never gets these.
+ * 1.13.4: change requests on tasks and projects ("Title: old → new" for each
+ * change), for the same approvers as new tasks. Approving saves the change.
+ * Also 1.13.4: "Approve all from <name>" for anyone with 2 or more things
+ * waiting (not hours requests), and "Opened without waiting": small tasks
+ * from trusted people in the last 2 days, each with Undo.
  */
 import * as api from '../api.js';
-import { h, mount, card, empty, toast, openSheet, field } from '../ui.js';
+import { h, mount, card, empty, toast, openSheet, field, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
-import { fmtDay, fmtHours } from '../fmt.js';
+import { fmtDay, fmtHours, fmtHHMM } from '../fmt.js';
 import { slotText, typeLabel } from '../projects.js';
 
 /** A card that loads and shows everything waiting. onCount(n) is told how many are left. */
@@ -26,7 +33,11 @@ export function approvalsCard(onCount) {
   const decide = async (item, yes, reason = '') => {
     try {
       const r = await api.send('approve', { kind: item.kind, id: item.id, decision: yes ? 'approve' : 'decline', reason });
-      toast(yes ? 'Approved.' : 'Declined. They see your reason.');
+      const clash = (r.slot_conflicts || []).length;
+      toast(item.kind === 'hours'
+        ? (yes ? `Approved. ${item.person_name}'s hours are changed.${clash ? ` ${clash} of their set times are now outside the shift (see their person page).` : ''}` : 'Declined. They see your reason on their Me tab.')
+        : item.kind === 'edit' ? (yes ? 'Approved. The change is saved.' : 'Declined. Nothing changed; they see your reason in My tasks.')
+        : (yes ? 'Approved.' : 'Declined. They see your reason.'));
       if (onCount) onCount(r.left);
       load();
     } catch (e) { toast(e.message, 'error'); load(); }
@@ -36,7 +47,7 @@ export function approvalsCard(onCount) {
     const why = h('textarea', { class: 'input', rows: '3', maxlength: '300' });
     openSheet({
       title: `Decline "${label}"?`,
-      body: [field('Reason (optional)', why, 'They see this on the task.')],
+      body: [field('Reason (optional)', why, item.kind === 'hours' ? 'They see this on their Me tab.' : 'They see this on the task.')],
       actions: [{ label: 'Cancel' }, { label: 'Decline', kind: 'primary', onClick: () => { decide(item, false, why.value.trim()); return true; } }]
     });
   };
@@ -52,28 +63,105 @@ export function approvalsCard(onCount) {
       t.project_name + (t.project_pending ? ' (new project)' : ''),
       t.due_date ? `Due ${fmtDay(t.due_date)}` : '',
       t.time_from ? slotText(t.time_from, t.time_to) : '',
-      t.estimate_h !== null ? `Estimate ${fmtHours(t.estimate_h)}` : 'No estimate'
+      t.daily_h ? `About ${fmtHours(t.daily_h)} a day` : t.estimate_h !== null ? `Estimate ${fmtHours(t.estimate_h)}` : 'No estimate'
     ].filter(Boolean).join(' · ')),
     buttons(t, t.title));
 
   const projectItem = (p) => h('li', { class: 'need' },
     h('p', null, h('strong', null, p.name), ' ', h('span', { class: 'pill' }, typeLabel(p.type))),
-    h('p', { class: 'need-detail' }, [`New project from ${p.person_name}`, p.client ? `Client: ${p.client}` : ''].filter(Boolean).join(' · ')),
+    h('p', { class: 'need-detail' }, [`New project from ${p.person_name}`, p.client ? `Client: ${p.client}` : '', p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
+      p.daily_h ? `About ${fmtHours(p.daily_h)} a day` : ''].filter(Boolean).join(' · ')),
     buttons(p, p.name));
+
+  // A change to a task or project (1.13.4, Edits.gs): each change as "from → to". Nothing changes until approved.
+  const editItem = (r) => h('li', { class: 'need' },
+    h('p', null, h('strong', null, `${r.person_name}: change ${r.edit_kind === 'task' ? 'task' : 'project'} "${r.title}"`), ' ', h('span', { class: 'pill' }, 'Change')),
+    r.project_name ? h('p', { class: 'need-detail muted' }, r.project_name) : null,
+    h('ul', { class: 'change-list' }, (r.changes || []).map((c) => h('li', null,
+      h('span', { class: 'change-label' }, `${c.label}: `), h('span', { class: 'change-from' }, c.from), ' → ', h('strong', null, c.to)))),
+    buttons(r, `change to "${r.title}"`));
 
   const repeatItem = (r) => h('li', { class: 'need' },
     h('p', null, h('strong', null, r.title), ' ', h('span', { class: 'pill' }, 'Repeating')),
     h('p', { class: 'need-detail' }, [r.assignee_name, r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`].join(' · ')),
     buttons(r, r.title));
 
+  // Hours change request (manager only; the server never sends these to the deputy).
+  const shiftText = (x) => `${fmtHHMM(x.shift_start)} – ${fmtHHMM(x.shift_end)}, break ${fmtHHMM(x.break_start)} (${x.break_minutes} min)`;
+  const hoursItem = (r) => h('li', { class: 'need' },
+    h('p', null, h('strong', null, `${r.person_name}: ${r.hours_kind === 'day' ? `different hours on ${fmtDay(r.date)}` : `new usual hours from ${fmtDay(r.date)}`}`),
+      ' ', h('span', { class: 'pill' }, 'Hours')),
+    h('p', { class: 'need-detail' }, `Asks for ${shiftText(r)}${r.hours_kind === 'from' ? ` · ${r.working_days.join(', ')}` : ''}`),
+    h('p', { class: 'need-detail muted' }, `Now: ${shiftText(r.current)}${r.hours_kind === 'from' ? ` · ${r.current.working_days.join(', ')}` : ''}`),
+    r.reason ? h('p', { class: 'need-detail' }, `"${r.reason}"`) : null,
+    buttons(r, 'hours change'));
+
+  // 1.13.4 Approve all: everything one person has waiting (not hours requests), after a check of what it is.
+  const approveAll = async (who) => {
+    if (!await confirmDialog(`Approve all ${who.items.length} from ${who.name}?`, who.items.join(' · '), 'Approve all')) return;
+    try {
+      const r = await api.send('approveAll', { person_id: who.id });
+      const failed = r.failed || [];
+      toast(failed.length
+        ? `Approved ${r.approved}. Still waiting: ${failed.map((f) => `"${f.title}" (${f.message})`).join(' ')}`
+        : `Approved all ${r.approved} from ${who.name}.`, failed.length ? 'error' : undefined);
+      if (onCount) onCount(r.left);
+      load();
+    } catch (e) { toast(e.message, 'error'); load(); }
+  };
+
+  /** People with 2 or more things waiting: { id, name, items: [labels] }. */
+  const groups = () => {
+    const by = new Map();
+    const add = (id, name, label) => {
+      if (!id) return;
+      if (!by.has(id)) by.set(id, { id, name, items: [] });
+      by.get(id).items.push(label);
+    };
+    data.projects.forEach((p) => add(p.person_id, p.person_name, `New project "${p.name}"`));
+    data.tasks.forEach((t) => add(t.person_id, t.person_name, `"${t.title}"`));
+    data.repeats.forEach((r) => add(r.person_id, r.assignee_name, `Repeating "${r.title}"`));
+    (data.edits || []).forEach((r) => add(r.person_id, r.person_name, `Change to "${r.title}"`));
+    return [...by.values()].filter((g) => g.items.length >= 2);
+  };
+
+  // 1.13.4: a trusted person's task that opened without waiting. Undo cancels it, with an optional reason they see.
+  const undoSheet = (t) => {
+    const why = h('textarea', { class: 'input', rows: '3', maxlength: '300' });
+    openSheet({
+      title: `Undo "${t.title}"?`,
+      body: [h('p', { class: 'small muted' }, 'The task is cancelled and taken out of their plan. Time already logged on it stays.'),
+        field('Reason (optional)', why, 'They see this on the task.')],
+      actions: [{ label: 'Keep it' }, { label: 'Undo', kind: 'primary', onClick: async () => {
+        try { await api.send('undoAuto', { id: t.id, reason: why.value.trim() }); toast('Undone. They see your reason in My tasks.'); load(); }
+        catch (e) { toast(e.message, 'error'); return false; }
+        return true;
+      } }]
+    });
+  };
+  const STATUS = { open: 'Open', in_progress: 'In progress', blocked: 'Blocked', done: 'Done' };
+  const autoItem = (t) => h('li', { class: 'need' },
+    h('p', null, h('strong', null, t.title), ' ', h('span', { class: 'pill' }, STATUS[t.status] || 'Open')),
+    h('p', { class: 'need-detail' }, [t.person_name, t.project_name, t.due_date ? `Due ${fmtDay(t.due_date)}` : '',
+      t.estimate_h !== null ? `Estimate ${fmtHours(t.estimate_h)}` : ''].filter(Boolean).join(' · ')),
+    t.status !== 'done' ? h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => undoSheet(t) }, 'Undo')) : null);
+
   const draw = () => {
     if (!data) { mount(box, card('Waiting for approval', h('p', { class: 'muted' }, 'Loading…'))); return; }
-    const n = data.projects.length + data.tasks.length + data.repeats.length;
+    const hours = data.hours || [], edits = data.edits || [], auto = data.auto || [];
+    const n = data.projects.length + data.tasks.length + data.repeats.length + hours.length + edits.length;
     if (onCount) onCount(n);
+    const many = n ? groups() : [];
     mount(box, card(`Waiting for approval (${n})`, n
-      ? [h('p', { class: 'small muted' }, 'New projects and tasks from the team. Approve, or decline with a reason.'),
-        h('ul', { class: 'needs' }, data.projects.map(projectItem), data.tasks.map(taskItem), data.repeats.map(repeatItem))]
-      : h('p', { class: 'muted' }, 'Nothing waiting. New projects and tasks from the team appear here.')));
+      ? [h('p', { class: 'small muted' }, data.is_manager ? 'New projects and tasks, changes to them, and hours changes from the team. Approve, or decline with a reason.' : 'New projects and tasks, and changes to them, from the team. Approve, or decline with a reason.'),
+        many.length ? h('div', { class: 'approve-all-row' }, many.map((g) => h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => approveAll(g) },
+          `Approve all from ${g.name.split(' ')[0]} (${g.items.length})`))) : null,
+        h('ul', { class: 'needs' }, hours.map(hoursItem), edits.map(editItem), data.projects.map(projectItem), data.tasks.map(taskItem), data.repeats.map(repeatItem))]
+      : h('p', { class: 'muted' }, 'Nothing waiting. New projects and tasks from the team appear here.')),
+    auto.length ? card(`Opened without waiting (${auto.length})`,
+      h('p', { class: 'small muted' }, 'Small tasks from trusted people, in the last 2 days. Undo one if it shouldn\'t be done.'),
+      h('ul', { class: 'needs' }, auto.map(autoItem))) : null);
   };
 
   const load = async () => {

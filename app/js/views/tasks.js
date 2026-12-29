@@ -23,6 +23,8 @@
  *    it's locked), add a note to the assignee, or cancel the task.
  *  - Tasks whose assignee was deactivated are marked, so they can be
  *    reassigned.
+ *  - 1.13.4: a task's steps show as "2 of 5 steps"; the manager's Edit form
+ *    can add, tick or remove steps (saved at once).
  *
  * Also exports the shared pieces (assignSheet, editSheet, taskRow) used by
  * the members' Assign tab (assign.js).
@@ -33,7 +35,7 @@ import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
-import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText, estimatePicker } from '../projects.js';
+import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText, estimatePicker, hoursPicker, stepsText, stepsEditor } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
 const SETTINGS_KEY = 'cache:mgrSettings'; // shared with Settings (admin.js)
@@ -219,9 +221,11 @@ export function taskRow(t, today, opts) {
   if (t.project_name) bits.push(t.project_name);
   if (t.due_date) bits.push(overdue ? h('span', { class: 'text-alert' }, icon('alert', 14), ` Overdue, was due ${fmtDay(t.due_date)}`) : `Due ${fmtDay(t.due_date)}`);
   if (t.time_from) bits.push(slotText(t.time_from, t.time_to));
-  if (t.estimate_h !== null && t.estimate_h !== undefined) bits.push(`Estimate ${fmtHours(t.estimate_h)}`);
+  if (t.daily_h) bits.push(`About ${fmtHours(t.daily_h)} a day`);
+  else if (t.estimate_h !== null && t.estimate_h !== undefined) bits.push(`Estimate ${fmtHours(t.estimate_h)}`);
   if (t.assigned_by_name && t.assigned_by_name !== 'You') bits.push(`From ${t.assigned_by_name}`);
   if (t.review_status === 'revisions' && OPEN.includes(t.status)) bits.push(h('span', { class: 'pill pill-warn' }, 'Revisions needed'));
+  if (stepsText(t.steps)) bits.push(stepsText(t.steps)); // 1.13.4: its checklist
   const meta = [];
   bits.forEach((b, i) => { if (i) meta.push(' · '); meta.push(b); });
   return h('li', { class: 'task' },
@@ -267,7 +271,7 @@ export function assignSheet(opts) {
   onlyTheirs();
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });
   const dueField = field('Due date (optional)', due);
-  const est = estimatePicker({ label: 'Estimate (optional)' });
+  const est = hoursPicker({ optional: true }); // a total estimate, or about X h a day (1.13.4)
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: 'normal' });
   const note = h('textarea', { class: 'input', rows: '3', maxlength: '500' });
   const err = h('p', { class: 'form-error', role: 'alert' });
@@ -290,21 +294,24 @@ export function assignSheet(opts) {
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
           if (w.error) { err.textContent = w.error; return false; }
           if (est.check()) { err.textContent = est.check(); return false; }
-          if (every !== 'no' && est.get() === null && !w.time_from) { err.textContent = 'A repeating task needs an estimate or a time slot.'; return false; }
+          const hrs = est.get();
+          // A repeating task makes one task per day, so "hours a day" is each one's estimate.
+          const repEst = hrs.daily_h !== '' ? hrs.daily_h : hrs.estimate_h;
+          if (every !== 'no' && repEst === '' && !w.time_from) { err.textContent = 'A repeating task needs an estimate or a time slot.'; return false; }
           const ids = opts.people.filter((p) => picked.has(p.id)).map((p) => p.id);
           let ok = 0, queued = 0;
           const warnings = [];
           for (const id of ids) {
             try {
               if (every !== 'no') {
-                const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: est.get() === null ? '' : est.get(),
+                const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: repEst,
                   priority: prio.get(), every, days: w.days, time_from: w.time_from, time_to: w.time_to, note: note.value.trim() });
                 if (opts.onRepeat) opts.onRepeat(r.repeat);
                 if (r.slot_warning) warnings.push(r.slot_warning);
               } else {
                 const r = await api.enqueue(opts.action, {
                   title: t, assignee_id: id, project_id: project.get(), due_date: due.value,
-                  estimate_h: est.get() === null ? '' : est.get(), priority: prio.get(), note: note.value.trim(),
+                  estimate_h: hrs.estimate_h, daily_h: hrs.daily_h, priority: prio.get(), note: note.value.trim(),
                   time_from: w.time_from, time_to: w.time_to
                 }, `Assign "${t}"`);
                 if (r.queued) queued++; else { opts.onDone(r.task); if (r.slot_warning) warnings.push(r.slot_warning); }
@@ -335,8 +342,10 @@ export function assignSheet(opts) {
 export function editSheet(t, opts) {
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()), value: t.due_date || '' });
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: t.priority || 'normal' });
-  const canEst = opts.manager || !t.estimate_locked;
-  const est = canEst ? estimatePicker({ label: 'Estimate' + (t.estimate_locked ? ' (locked: work has started)' : ''), value: t.estimate_h }) : null;
+  // A total estimate, or about X h a day (1.13.4). A locked estimate is the manager's to change.
+  const canEst = opts.manager || !t.estimate_locked || !!t.daily_h;
+  const est = canEst ? hoursPicker({ estimate: t.estimate_h, daily: t.daily_h }) : null;
+  const lockedNote = canEst && t.estimate_locked && !t.daily_h ? h('p', { class: 'field-hint' }, 'The estimate locked when work started. You can still change it.') : null;
   const title = opts.manager ? null : h('input', { class: 'input', type: 'text', maxlength: '120', value: t.title });
   // Move it only to someone on the task's project (a project belongs to the people on it).
   const proj = (opts.projects || []).find((p) => p.id === t.project_id);
@@ -360,8 +369,10 @@ export function editSheet(t, opts) {
   const sheet = openSheet({
     title: `Edit "${t.title}"`,
     body: [title ? field('Task', title) : null, who ? field('Assigned to', who, proj && proj.members ? 'Only people on this project. Add more in Projects, Edit.' : null) : null, field('Due date', due), prio.el,
-      est ? est.el : h('p', { class: 'small muted' }, `Estimate ${fmtHours(t.estimate_h)}: locked because work has started.`),
+      est ? est.el : h('p', { class: 'small muted' }, `Estimate ${fmtHours(t.estimate_h)}: locked because work has started.`), lockedNote,
       note ? field('Note to the assignee (optional)', note, 'It goes into your notes with them.') : null,
+      // 1.13.4: the manager can see and change the task's steps (saved at once, apart from Save).
+      opts.manager ? stepsEditor(t) : null,
       h('button', { type: 'button', class: 'btn btn-danger-ghost btn-small', onclick: async () => {
         sheet.close(); // the question replaces the form
         const ok = await confirmDialog('Cancel this task?', `"${t.title}" will be cancelled and taken out of plans. Cancelled tasks never count in scores.`, 'Cancel task', true);
@@ -376,7 +387,13 @@ export function editSheet(t, opts) {
           err.textContent = '';
           const payload = { due_date: due.value, priority: prio.get() };
           if (est && est.check()) { err.textContent = est.check(); return false; }
-          if (est && est.get() !== null && est.get() !== t.estimate_h) payload.estimate_h = est.get();
+          if (est) {
+            const hv = est.get();
+            const nowDaily = t.daily_h || '', nowEst = t.estimate_h === null || t.estimate_h === undefined ? '' : t.estimate_h;
+            // Send both only when something changed (choosing one clears the other on the server).
+            if (hv.daily_h !== '' && hv.daily_h !== nowDaily) { payload.daily_h = hv.daily_h; payload.estimate_h = ''; }
+            else if (hv.estimate_h !== '' && (hv.estimate_h !== nowEst || nowDaily)) { payload.estimate_h = hv.estimate_h; payload.daily_h = ''; }
+          }
           if (title) { if (!title.value.trim()) { err.textContent = 'Please write a short task title.'; return false; } payload.title = title.value.trim(); }
           if (who && who.value !== t.assignee_id) payload.assignee_id = who.value;
           if (note && note.value.trim()) payload.note = note.value.trim();

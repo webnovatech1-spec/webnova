@@ -8,6 +8,7 @@
  * mytasks.js; the + button's
  * forms and the notes thread are in sheets.js; Progress is in progress.js,
  * the Team board in board.js, the Me tab in me.js and Assign in assign.js.
+ * Every tab but Today shows the small timer bar (timerbar.js).
  */
 import { h, icon } from '../ui.js';
 import { renderShell } from './shell.js';
@@ -22,6 +23,7 @@ import { plusMenu } from './sheets.js';
 import { cornerBuddy } from '../mascot.js';
 import { quickBar } from '../theme.js';
 import { announceBar, startAnnouncePolling } from '../announce.js';
+import { timerBar } from './timerbar.js';
 
 const TABS = [
   { route: 'today', label: 'Today', icon: 'today' },
@@ -45,7 +47,7 @@ export function renderMember(root, app, route) {
   // Computer: the + becomes a small Add button on the right of My tasks in the side menu (the floating + is for phones).
   const add = h('button', { type: 'button', class: 'nav-add', title: 'Add a task, time, idea, shout-out or blocker', 'aria-label': 'Add: task, time, idea, shout-out or blocker', onclick: () => plusMenu(app) },
     icon('plus', 16));
-  renderShell(root, { tabs, active: tab, content, fab, add, addTo: 'tasks', buddy: tab === 'today' ? null : cornerBuddy(app, true, tab), notice: announceBar(), quick: quickBar(app, '#/me') });
+  renderShell(root, { tabs, active: tab, content, fab, add, addTo: 'tasks', buddy: tab === 'today' ? null : cornerBuddy(app, true, tab), notice: [announceBar(), tab === 'today' ? null : timerBar(app)], quick: quickBar(app, '#/me') });
   if (tab === 'today') return renderToday(content, app);
   if (tab === 'tasks') return renderMyTasks(content);
   if (tab === 'progress') return renderProgress(content);

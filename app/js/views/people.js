@@ -5,6 +5,8 @@
  *  - People: change role, "Can assign tasks", one-time sign-in code, reset
  *    sessions, deactivate, reactivate (deactivated → active, not approved →
  *    waiting again); each name opens their page in Team.
+ *  - 1.13.4 "Trusted: small tasks skip approval": their own new tasks up to
+ *    the limit in Settings → Rules open at once (you can undo one in Review).
  * Shows the last-known list at once, then refreshes from the server.
  * Changes are optimistic and go through the offline queue.
  */
@@ -217,6 +219,17 @@ export function renderPeople(body, app) {
         .catch((e) => { toast(e.message, 'error'); load(); });
     });
 
+    // 1.13.4 "Trusted": their own small tasks open without waiting (the limit is in Settings → Rules).
+    const trusted = h('input', { type: 'checkbox', class: 'switch-input', checked: !!p.auto_approve, disabled: !active });
+    trusted.addEventListener('change', () => {
+      const on = trusted.checked;
+      p.auto_approve = on; save();
+      api.enqueue('mgrSetAutoApprove', { user_id: p.id, auto_approve: on }, `Trusted setting for ${p.name}`)
+        .then((r) => toast(r.queued ? 'Saved. It will be sent when you\'re back online.'
+          : on ? `Done. ${p.name}'s own small tasks now open without waiting. You see them under "Opened without waiting" and can undo one.` : `Done. ${p.name}'s new tasks wait for approval again.`))
+        .catch((e) => { toast(e.message, 'error'); load(); });
+    });
+
     return h('li', { class: 'person-row' + (active ? '' : ' person-inactive') },
       h('div', { class: 'person-main' },
         h('p', { class: 'person-name' }, active ? h('a', { href: `#/team/${encodeURIComponent(p.id)}` }, p.name || p.email) : (p.name || p.email),
@@ -226,6 +239,7 @@ export function renderPeople(body, app) {
       h('div', { class: 'person-actions' }, role,
         active ? h('label', { class: 'switch inline-label' }, assign, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Can assign tasks') : null,
         active ? h('label', { class: 'switch inline-label' }, approve, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Deputy: can approve') : null,
+        active ? h('label', { class: 'switch inline-label', title: 'Their own small tasks open without waiting for approval' }, trusted, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Trusted: small tasks skip approval') : null,
         active ? [codeBtn, resetBtn, deactBtn] : (p.status === 'deactivated' || p.status === 'rejected' ? reactBtn : null)));
   }
 

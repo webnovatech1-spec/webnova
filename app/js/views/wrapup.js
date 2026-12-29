@@ -19,6 +19,10 @@
  * Swipe left or right, or use Back and Next. Answers are kept on this
  * device while you go (a refresh or switching modes loses nothing).
  *
+ * gapsCard() (1.13.3): above the wrap-up, the spells of 10 minutes or more
+ * since "Start my day" with nothing logged. Each one goes to a task, a
+ * meeting, learning or a break with one tap, or is left as it is.
+ *
  * confirmCard(): after a missing check-out, the same Tasks card for that
  * day, shown in Plan mode until it's confirmed.
  */
@@ -26,6 +30,8 @@ import { h, mount, icon, toast, celebrate } from '../ui.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
 import { act, nova } from '../day.js';
+import { fmtTime, fmtDuration } from '../fmt.js';
+const fmtMin = (m) => fmtDuration(Math.round(m));
 import { fmtDay, fmtHours, fmtMoney } from '../fmt.js';
 
 const RESULTS = [{ key: 'done', label: 'Done' }, { key: 'in_progress', label: 'In progress' }, { key: 'blocked', label: 'Blocked' }];
@@ -161,7 +167,8 @@ function tasksBody(tasks, draft, save, rerender, reasons, keyPrefix) {
       t.project_name ? h('p', { class: 'task-meta' }, t.project_name) : null,
       seg(RESULTS, x.result, pick('result'), `Status of ${t.title}`, `${keyPrefix}res-${t.id}`),
       hoursPart(t, x, save, rerender, keyPrefix),
-      x.result === 'in_progress' ? leftPart(t, x, save, rerender, keyPrefix) : null,
+      // About X h a day (1.13.4): no "How much is left?" (each day starts at X hours).
+      x.result === 'in_progress' && !t.daily_h ? leftPart(t, x, save, rerender, keyPrefix) : null,
       x.result === 'done' ? labelled('What changed because of this work?', textBox(x.outcome, 140, (v) => { x.outcome = v; save(); }, `${keyPrefix}out-${t.id}`, 2)) : null,
       x.result === 'blocked' ? [
         seg(reasons.map((r) => ({ key: r.key, label: r.label })), x.reason, pick('reason'), `Why is ${t.title} blocked?`, `${keyPrefix}why-${t.id}`),
@@ -369,4 +376,63 @@ export function confirmCard(d) {
   }
   render();
   return root;
+}
+
+// ---- Fill the gaps (1.13.3) ------------------------------------------------------------------
+
+const GAP_MIN = 10;
+
+/** Spells of GAP_MIN minutes or more today, from "Start my day" until now (or shift end), with nothing logged. */
+export function dayGaps(d) {
+  const day = d.day || {};
+  if (!day.checkin_at) return [];
+  const now = serverNow().getTime();
+  let end = now;
+  if (d.shift && d.shift.end) end = Math.min(end, new Date(d.shift.end).getTime());
+  const spans = (d.log || []).filter((b) => b.work_date === d.work_date)
+    .map((b) => [new Date(b.start).getTime(), b.end ? new Date(b.end).getTime() : now])
+    .sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let at = new Date(day.checkin_at).getTime();
+  spans.forEach(([s, e]) => {
+    if (s - at >= GAP_MIN * 60000 && s <= end) out.push([at, Math.min(s, end)]);
+    at = Math.max(at, e);
+  });
+  if (end - at >= GAP_MIN * 60000) out.push([at, end]);
+  return out.filter(([s, e]) => e - s >= GAP_MIN * 60000)
+    .map(([s, e]) => ({ start: new Date(Math.ceil(s / 60000) * 60000).toISOString(), end: new Date(Math.floor(e / 60000) * 60000).toISOString() }));
+}
+
+/** The "Time not logged" card: each gap with a task (or meeting, learning, break) and an Add button. */
+export function gapsCard(d) {
+  const gaps = dayGaps(d);
+  if (!gaps.length) return null;
+  const tasks = [...(d.plan || []), ...(d.open_tasks || [])]
+    .filter((t, i, all) => !t.draft && ((t.estimate_h !== null && t.estimate_h !== undefined) || t.daily_h) && all.findIndex((x) => x.id === t.id) === i);
+  const row = (g) => {
+    const mins = Math.round((new Date(g.end) - new Date(g.start)) / 60000);
+    const sel = h('select', { class: 'input gap-select', 'aria-label': `What you did ${fmtTime(g.start)} to ${fmtTime(g.end)}`, 'data-key': 'gap-' + g.start },
+      h('option', { value: '' }, 'What was it?'),
+      tasks.length ? h('optgroup', { label: 'Tasks' }, tasks.map((t) => h('option', { value: 'task:' + t.id }, t.title))) : null,
+      h('optgroup', { label: 'Other' }, [['meeting', 'Meeting'], ['learning', 'Learning'], ['break', 'Break']].map(([k, l]) => h('option', { value: k }, l))));
+    if (d.resume_task_id && tasks.some((t) => t.id === d.resume_task_id)) sel.value = 'task:' + d.resume_task_id;
+    const err = h('p', { class: 'form-error', role: 'alert' });
+    const add = h('button', { type: 'button', class: 'btn btn-small btn-primary', 'data-key': 'gap-add-' + g.start, onclick: async () => {
+      err.textContent = '';
+      if (!sel.value) { err.textContent = 'Choose what you did in this time.'; return; }
+      const [type, taskId] = sel.value.startsWith('task:') ? ['task', sel.value.slice(5)] : [sel.value, ''];
+      add.disabled = true;
+      const r = await act('saveBlock', { work_date: d.work_date, type, task_id: taskId, start: g.start, end: g.end }, 'Fill a gap in the day');
+      add.disabled = false;
+      if (!r.ok) { err.textContent = r.message; return; }
+      toast(r.queued ? 'Saved on this device. It will be sent when you\'re back online.' : `Added ${fmtMin(mins)}.`);
+    } }, 'Add');
+    return h('li', { class: 'gap-item' },
+      h('div', { class: 'gap-when' }, h('strong', null, `${fmtTime(g.start)} – ${fmtTime(g.end)}`), h('span', { class: 'muted small' }, ` · ${fmtMin(mins)}`)),
+      h('div', { class: 'gap-pick' }, sel, add), err);
+  };
+  return h('section', { class: 'card gaps-card', 'aria-label': 'Time not logged' },
+    h('h2', { class: 'card-title' }, 'Time not logged today'),
+    h('p', { class: 'small muted' }, 'Nothing was on your timer at these times. Add what you did, or leave them if you weren\'t working.'),
+    h('ul', { class: 'plain-list gap-list' }, gaps.map(row)));
 }

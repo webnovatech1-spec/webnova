@@ -1,8 +1,9 @@
 /*
  * morning.js — The manager's Morning board, built to be read in 30 seconds.
  *
- *  - Six figures: checked in, blocked, overloaded, overdue tasks, new ideas,
- *    and tasks done this week against the same days last week.
+ *  - Five figures in one row: checked in, needs you (blocked + overloaded),
+ *    overdue tasks, to review, hours today (with client hours this week).
+ *    Each opens what it counts.
  *  - Needs you now: blockers (reply, or reply and resolve; a blocker with no
  *    reply for 2 hours goes to the top marked Waiting), burnout signals,
  *    overloaded people, people not checked in 30 minutes after their shift
@@ -83,7 +84,7 @@ export function renderMorning(container, app, onCounts) {
   }
   const drop = (list, item) => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1); };
 
-  // ---- Six figures ----
+  // ---- Five figures, one row ----
   // Each figure opens what it counts: a place on this board, or the matching task list.
   function figures(f) {
     const jump = (id) => () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
@@ -93,21 +94,19 @@ export function renderMorning(container, app, onCounts) {
       return typeof go === 'string' ? h('a', { class: cls, href: go }, inner)
         : h('button', { type: 'button', class: cls, onclick: go }, inner);
     };
-    const later = [f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).join(' · ');
-    const diff = f.done_this_week - f.done_last_week;
-    // Problems (blocked, overloaded, overdue, ideas, reviews) only show when there is something; the rest always do.
+    const later = [f.working_now ? `${f.working_now} working now` : '', f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).join(' · ');
     const hrs = (n) => fmtHours(Number(n) || 0);
-    return h('div', { class: 'figs' },
+    // 1.13.3: always one row of the five things looked at most, each opening what it counts.
+    // Blocked and overloaded share one "Needs you" tile. New ideas and "done this week" are in their own cards below.
+    const needs = (f.blocked || 0) + (f.overloaded || 0);
+    const needsSub = needs ? [f.blocked ? `${f.blocked} blocked` : '', f.overloaded ? `${f.overloaded} overloaded` : ''].filter(Boolean).join(' · ') : 'All clear';
+    const reviews = data.review_count || 0;
+    return h('div', { class: 'figs figs-board' },
       tile('Checked in', `${f.checked_in} of ${f.due_now}`, later || null, f.checked_in < f.due_now, jump('board-grid')),
-      f.blocked ? tile('Blocked', String(f.blocked), f.blocked === 1 ? 'open blocker' : 'open blockers', true, jump('board-needs')) : null,
-      f.overloaded ? tile('Overloaded', String(f.overloaded), f.overloaded === 1 ? 'person today' : 'people today', true, jump('board-needs')) : null,
-      f.overdue ? tile('Overdue tasks', String(f.overdue), null, true, '#/projects/overdue') : null,
-      tile('Hours worked today', hrs(f.hours_today), f.working_now ? `${f.working_now} working now` : 'whole team, not breaks', false, jump('board-grid')),
-      tile('Client hours', hrs(f.client_hours_week), 'this week so far', false, '#/projects'),
-      tile('Done this week', String(f.done_this_week),
-        diff === 0 ? 'same as last week so far' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than last week so far`, false, '#/projects/done'),
-      data.review_count ? tile('Waiting for review', String(data.review_count), 'finished tasks', false, '#/review') : null,
-      f.new_ideas ? tile('New ideas', String(f.new_ideas), null, false, jump('board-ideas')) : null);
+      tile('Needs you', String(needs), needsSub, needs > 0, jump('board-needs')),
+      tile('Overdue tasks', String(f.overdue || 0), f.overdue ? 'open the list' : 'none overdue', f.overdue > 0, '#/projects/overdue'),
+      tile('To review', String(reviews), reviews ? 'finished tasks' : 'nothing waiting', false, '#/review'),
+      tile('Hours today', hrs(f.hours_today), `client: ${hrs(f.client_hours_week)} this week`, false, jump('board-grid')));
   }
 
   // ---- Last week in brief (Mondays) ----
@@ -140,10 +139,10 @@ export function renderMorning(container, app, onCounts) {
     const personLink = (id, name) => h('a', { href: `#/team/${encodeURIComponent(id)}`, class: 'need-name' }, name);
     const rows = [];
 
-    // New projects and tasks from the team waiting for approval (Review tab).
+    // New projects, tasks and hours change requests waiting for approval (Review tab).
     if (data.approvals) {
       rows.push(h('li', { class: 'need' },
-        h('div', { class: 'need-head' }, icon('review', 18), h('p', null, `${data.approvals} new ${data.approvals === 1 ? 'project or task is' : 'projects and tasks are'} waiting for your approval`)),
+        h('div', { class: 'need-head' }, icon('review', 18), h('p', null, `${data.approvals} ${data.approvals === 1 ? 'request is' : 'requests are'} waiting for your approval`)),
         h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-primary btn-small', href: '#/review' }, 'Review them'))));
     }
 
@@ -353,6 +352,11 @@ export function renderMorning(container, app, onCounts) {
 
   draw();
   load(false);
+  // 1.13.1: the board keeps itself current: fresh figures every 2 minutes while it's on screen.
+  const tick = setInterval(() => {
+    if (!container.isConnected) { clearInterval(tick); return; }
+    if (!document.hidden && !document.querySelector('#overlay-root .backdrop')) load(false);
+  }, 120000);
 }
 
 // ---- Tasks done per day: this week (accent) next to last week (grey), Monday to Saturday ----

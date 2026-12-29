@@ -5,22 +5,24 @@
  *  - ideaSheet, shoutoutSheet, blockerSheet: those three forms.
  *  - notesSheet: the private notes thread with the manager, with a send box
  *    (also used for "Ask for help" on a stuck task).
- *  - addTaskSheet: title, project, optional due date, estimate presets.
+ *  - addTaskSheet: title, project, optional due date, and a total estimate or
+ *    "about X h a day" (1.13.4).
  *    The task goes into today's plan. The project starts on the one used
  *    last on this device, with the most-used ones as one-tap buttons.
  *  - blockSheet: add, edit or remove a time block, for today or the
  *    previous work day.
  *  - leaveSheet: plan leave for future working days, or cancel it.
- *  - switchSheet: pick another task for the timer.
+ *  - switchSheet: pick another task for the timer, or a second task to run together.
+ *  - fixTimerSheet: "I started earlier", "I stopped earlier", "I forgot to start".
  *
  * Forms are sent through the offline queue: a refused change shows its
  * message in the form; offline changes are sent when the connection returns.
  */
 import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js';
-import { getDay, act, startBlock, loadDay } from '../day.js';
+import { getDay, act, startBlock, startPair, stopTimer, loadDay } from '../day.js';
 import { serverNow, read } from '../api.js';
 import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
-import { projectPicker, whenControls, quickProject, estimatePicker } from '../projects.js';
+import { projectPicker, whenControls, quickProject, estimatePicker, hoursPicker } from '../projects.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -213,7 +215,10 @@ function addTimeFromMenu(app) {
 }
 
 // ---- Add task --------------------------------------------------------------------------
-/** addTaskSheet(app, prefill): prefill { title, project_id } is optional (used by "Split it"). */
+/**
+ * addTaskSheet(app, prefill): prefill { title, project_id, estimate_h, daily_h } is optional
+ * (used by "Split it", and by "Add again" on a finished task in My tasks, 1.13.4).
+ */
 export function addTaskSheet(app, prefill = {}) {
   const d = needDay();
   if (!d) return;
@@ -223,7 +228,7 @@ export function addTaskSheet(app, prefill = {}) {
   // Members can start a project too; it waits for approval (Approvals.gs).
   const newProject = quickProject((p) => { project.add(p); d.projects = [...(d.projects || []), p]; toast(`Project "${p.name}" sent for approval. You can add tasks to it now.`); }, { member: true });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
-  const est = estimatePicker({ label: 'Estimate' });
+  const est = hoursPicker({ estimate: prefill.estimate_h, daily: prefill.daily_h }); // a total estimate, or about X h a day (1.13.4)
   const err = errorLine();
   // Repeat: daily or weekly work (for example "Upwork bidding") made by itself on each of those days.
   const dueField = field('Due date (optional)', due);
@@ -250,20 +255,23 @@ export function addTaskSheet(app, prefill = {}) {
           const w = when.get();
           if (w.error) { err.textContent = w.error; return false; }
           if (est.check()) { err.textContent = est.check(); return false; }
-          if (est.get() === null && !w.time_from) { err.textContent = 'Please choose an estimate or a time slot.'; return false; }
-          const estimate = est.get() === null ? '' : est.get();
+          const hrs = est.get();
+          if (hrs.estimate_h === '' && hrs.daily_h === '' && !w.time_from) { err.textContent = 'Please choose an estimate, hours a day or a time slot.'; return false; }
           if (w.every !== 'no') {
-            const rr = await act('saveRepeat', { title: t, project_id: project.get(), estimate_h: estimate, every: w.every, days: w.days, time_from: w.time_from, time_to: w.time_to }, `Repeat "${t}"`);
+            // A repeating task makes one task per day, so "hours a day" is simply each one's estimate.
+            const rr = await act('saveRepeat', { title: t, project_id: project.get(), estimate_h: hrs.daily_h !== '' ? hrs.daily_h : hrs.estimate_h, every: w.every, days: w.days, time_from: w.time_from, time_to: w.time_to }, `Repeat "${t}"`);
             if (!rr.ok) { err.textContent = rr.message; return false; }
             project.remember();
             loadDay();
             toast(rr.queued ? 'Saved on this device. It will be sent when you\'re back online.' : 'Repeating task sent for approval. Once approved, a fresh one is added to your plan on each of its days.');
             return true;
           }
-          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: estimate, time_from: w.time_from, time_to: w.time_to }, `Add task "${t}"`);
+          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: hrs.estimate_h, daily_h: hrs.daily_h, time_from: w.time_from, time_to: w.time_to }, `Add task "${t}"`);
           if (!r.ok) { err.textContent = r.message; return false; }
           project.remember();
-          toast(savedText(r, 'Sent for approval. It shows in My tasks, and you can start it once it is approved.'));
+          // 1.13.4: a trusted person's small task opens at once (no wait).
+          toast(savedText(r, r.data && r.data.auto_ok ? 'Added. It\'s ready to plan and start (no approval needed for small tasks).'
+            : 'Sent for approval. It shows in My tasks, and you can start it once it is approved.'));
           return true;
         }
       }
@@ -398,24 +406,136 @@ export function leaveSheet() {
 }
 
 // ---- Switch task ---------------------------------------------------------------------------
-export function switchSheet(app) {
+/**
+ * How two tasks together share the timer's time: quick picks (50/50, 70/30 ...)
+ * and a slider from 10/90 to 90/10. nameA is the first task, nameB the second
+ * (or "the one you pick"). Returns { el, get() } — get() is the percent for the first.
+ */
+export function splitPicker(nameA, nameB, initial = 50) {
+  let val = initial;
+  const label = h('p', { class: 'split-label', 'aria-live': 'polite' });
+  const range = h('input', { type: 'range', class: 'split-range', min: '10', max: '90', step: '5', value: String(val), 'aria-label': 'Percent of the time for ' + nameA });
+  const quick = [50, 60, 70, 80, 40, 30].map((p) => h('button', { type: 'button', class: 'chip', 'data-key': 'split-' + p, onclick: () => set(p) }, `${p}/${100 - p}`));
+  function set(p) {
+    val = p; range.value = String(p);
+    label.textContent = `${p}% on "${nameA}" · ${100 - p}% on ${nameB}`;
+    quick.forEach((b) => b.classList.toggle('chip-on', b.textContent === `${p}/${100 - p}`));
+  }
+  range.addEventListener('input', () => set(Number(range.value)));
+  set(val);
+  const el = h('div', { class: 'field split-field' },
+    h('div', { class: 'field-label' }, 'How to count the time'),
+    h('div', { class: 'chips' }, quick), range, label,
+    h('p', { class: 'field-hint' }, `For example 70/30: one hour counts 42 minutes on the first task and 18 on the second.`));
+  return { el, get: () => val };
+}
+
+// With pairWith (the running task): pick a second task to work on at the same
+// time. One timer runs for both; its time is split the way the person sets.
+export function switchSheet(app, pairWith) {
   const d = needDay();
   if (!d) return;
-  const curId = d.current && d.current.type === 'task' ? d.current.task_id : '';
-  const isOpen = (t) => !['done', 'cancelled'].includes(t.status) && t.id !== curId && !t.draft; // drafts need a project first (Plan)
+  const runIds = (d.together || []).map((b) => b.task_id);
+  if (d.current && d.current.type === 'task') runIds.push(d.current.task_id);
+  const isOpen = (t) => !['done', 'cancelled'].includes(t.status) && !runIds.includes(t.id) && !t.draft; // drafts need a project first (Plan)
   const plan = [...(d.plan || [])].sort((a, b) => (b.is_top3 ? 1 : 0) - (a.is_top3 ? 1 : 0)).filter(isOpen);
   const others = (d.open_tasks || []).filter(isOpen);
   let sheet = null;
+  const split = pairWith ? splitPicker(pairWith.title, 'the one you pick') : null;
+  const pick = (t) => { sheet.close(); if (pairWith) startPair(pairWith, t, split.get()); else startBlock('task', t); };
   const row = (t) => h('li', null, h('button', {
-    type: 'button', class: 'menu-item', onclick: () => { sheet.close(); startBlock('task', t); }
+    type: 'button', class: 'menu-item', onclick: () => pick(t)
   }, icon(t.is_top3 ? 'star' : 'play', 20, !!t.is_top3), h('span', null, h('strong', null, t.title), h('span', { class: 'muted small' }, t.project_name || ''))));
   sheet = openSheet({
-    title: 'Switch task',
+    title: pairWith ? 'Work on a second task' : 'Switch task',
     body: [
+      pairWith ? h('p', { class: 'field-hint' }, `Keep "${pairWith.title}" running and add one more. One timer runs for both, and its time is split the way you set below (you can change it later). Stop or finish either one, and the other carries on alone.`) : null,
+      split ? split.el : null,
+      pairWith ? h('h3', { class: 'sheet-subtitle' }, 'Pick the second task') : null,
       plan.length ? h('ul', { class: 'plain-list menu-list' }, plan.map(row)) : h('p', { class: 'muted' }, 'No other tasks in today\'s plan.'),
       others.length ? [h('h3', { class: 'sheet-subtitle' }, 'Other open tasks'), h('ul', { class: 'plain-list menu-list' }, others.map(row))] : null,
       h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { sheet.close(); addTaskSheet(app); } }, icon('plus', 18), 'Add a new task')
     ],
     actions: [{ label: 'Close' }]
   });
+}
+
+// ---- Fix the timer (1.13.3) ------------------------------------------------------------------
+/**
+ * For a forgotten start or stop. With a timer running: "I actually started at"
+ * (moves the start back) and "I actually stopped at" (stops it at that time).
+ * With nothing running: "I forgot to start" (a task, from a time in the past).
+ * Quick picks: 5, 15, 30 or 60 minutes ago. The server checks the times
+ * (after "Start my day", no overlap with time already logged).
+ */
+export function fixTimerSheet(app) {
+  const d = needDay();
+  if (!d) return;
+  const cur = d.current;
+  if (cur && cur.id.startsWith('local-')) { toast('The timer is still being saved. Try again in a moment.'); return; }
+  const shiftStart = d.overtime ? null : app.me.shift_start;
+  const ago = (m) => hhmmOf(new Date(serverNow().getTime() - m * 60000));
+  const timeBox = (value, key) => h('input', { class: 'input', type: 'time', step: '60', value, 'data-key': key });
+  const quick = (box, key) => h('div', { class: 'chips fix-quick' }, [5, 15, 30, 60].map((m) => h('button', {
+    type: 'button', class: 'chip', 'data-key': key + '-' + m, onclick: () => { box.value = ago(m); }
+  }, `${m} min ago`)));
+  const err = errorLine();
+  let sheet = null;
+  // The time chosen, as a time of this work day; never in the future.
+  const when = (box) => {
+    if (!box.value) { err.textContent = 'Please choose a time.'; return null; }
+    const iso = workTimeIso(d.work_date, box.value, shiftStart);
+    if (new Date(iso) > new Date(serverNow().getTime() + 60000)) { err.textContent = 'That time is still to come. Pick a time that has passed.'; return null; }
+    return iso;
+  };
+  const done = (r, text) => {
+    if (!r.ok) { err.textContent = r.message || 'Couldn\'t save. Please try again.'; return; }
+    toast(r.queued ? 'Saved on this device. It will be sent when you\'re back online.' : text);
+    sheet.close();
+  };
+  const body = [];
+  if (cur) {
+    const startBox = timeBox(hhmmOf(cur.start), 'fix-start');
+    const stopBox = timeBox(ago(5), 'fix-stop');
+    const what = cur.type === 'task' ? `"${cur.task_title || 'your task'}"` : (TYPE_LABEL[cur.type] || 'this').toLowerCase();
+    body.push(
+      h('h3', { class: 'sheet-subtitle' }, 'I started earlier'),
+      h('p', { class: 'field-hint' }, `The timer on ${what} says ${fmtTime(cur.start)}. When did you really start?`),
+      quick(startBox, 'fix-start'), startBox,
+      h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-key': 'fix-start-save', onclick: async () => {
+        err.textContent = '';
+        const iso = when(startBox);
+        if (!iso) return;
+        // Both halves move together when two tasks run together (Today.gs).
+        done(await act('saveBlock', { id: cur.id, type: cur.type, task_id: cur.task_id || '', start: iso }, 'Change the start time'), `Start time changed to ${fmtTime(iso)}.`);
+      } }, 'Save start time'),
+      h('h3', { class: 'sheet-subtitle' }, 'I stopped earlier'),
+      h('p', { class: 'field-hint' }, 'Forgot to stop it? Choose when you stopped. The time after that is not counted.'),
+      quick(stopBox, 'fix-stop'), stopBox,
+      h('button', { type: 'button', class: 'btn btn-ghost btn-block', 'data-key': 'fix-stop-save', onclick: async () => {
+        err.textContent = '';
+        const iso = when(stopBox);
+        if (!iso) return;
+        done(await stopTimer(iso), `Timer stopped at ${fmtTime(iso)}.`);
+      } }, 'Stop at this time'));
+  } else {
+    const tasks = [...(d.plan || []), ...(d.open_tasks || [])]
+      .filter((t, i, all) => !t.draft && !['done', 'cancelled'].includes(t.status) && ((t.estimate_h !== null && t.estimate_h !== undefined) || t.daily_h) && all.findIndex((x) => x.id === t.id) === i);
+    const sel = h('select', { class: 'input', 'data-key': 'fix-task' }, h('option', { value: '' }, 'Choose a task'), tasks.map((t) => h('option', { value: t.id }, t.title)));
+    if (d.resume_task_id) sel.value = d.resume_task_id;
+    const box = timeBox(ago(15), 'fix-from');
+    body.push(
+      h('p', { class: 'field-hint' }, 'Started working but forgot the timer? Choose the task and when you started. The timer runs from then.'),
+      field('Task', sel), h('div', { class: 'field-label' }, 'I started at'), quick(box, 'fix-from'), box,
+      h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-key': 'fix-from-save', onclick: async () => {
+        err.textContent = '';
+        const t = tasks.find((x) => x.id === sel.value);
+        if (!t) { err.textContent = 'Please choose a task.'; return; }
+        const iso = when(box);
+        if (!iso) return;
+        done(await startBlock('task', t, null, null, iso), `Timer started from ${fmtTime(iso)}.`);
+      } }, 'Start from this time'));
+  }
+  body.push(err);
+  sheet = openSheet({ title: cur ? 'Fix the timer' : 'I forgot to start', body, actions: [{ label: 'Close' }] });
 }
