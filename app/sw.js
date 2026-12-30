@@ -49,6 +49,7 @@ const SHELL = [
   'js/views/ai-settings.js',
   'js/projects.js',
   'js/push.js',
+  'js/counts.js',
   'js/views/people.js',
   'js/views/mytasks.js',
   'js/views/approvals.js',
