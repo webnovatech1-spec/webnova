@@ -24,6 +24,7 @@ import { cornerBuddy } from '../mascot.js';
 import { quickBar } from '../theme.js';
 import { announceBar, startAnnouncePolling } from '../announce.js';
 import { timerBar } from './timerbar.js';
+import { waitingTotal } from '../counts.js';
 
 const TABS = [
   { route: 'today', label: 'Today', icon: 'today' },
@@ -36,7 +37,8 @@ const TABS = [
 ];
 
 export function renderMember(root, app, route) {
-  const tabs = TABS.filter((t) => (!t.assigners || app.me.can_assign) && (!t.approvers || app.me.can_approve));
+  const tabs = TABS.filter((t) => (!t.assigners || app.me.can_assign) && (!t.approvers || app.me.can_approve))
+    .map((t) => (t.approvers && waitingTotal() ? { ...t, badge: waitingTotal() } : t)); // the deputy's badge (counts.js)
   const tab = tabs.find((t) => t.route === route) ? route : 'today';
   if (tab !== route) history.replaceState(null, '', '#/today');
   const content = h('div', { class: 'stack' });

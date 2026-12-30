@@ -59,7 +59,7 @@ export function renderMorning(container, app, onCounts) {
       await api.flush();
       data = await api.read('mgrBoard');
       store.set(KEY, data);
-      if (onCounts) onCounts(data.review_count);
+      if (onCounts) onCounts(data.review_count, data.approvals);
       draw();
       if (manual) toast('Up to date.');
     } catch (e) {
@@ -94,7 +94,7 @@ export function renderMorning(container, app, onCounts) {
       return typeof go === 'string' ? h('a', { class: cls, href: go }, inner)
         : h('button', { type: 'button', class: cls, onclick: go }, inner);
     };
-    const later = [f.working_now ? `${f.working_now} working now` : '', f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).join(' · ');
+    const later = [f.working_now ? `${f.working_now} working now` : '', f.start_later ? `${f.start_later} start later` : '', f.on_leave ? `${f.on_leave} on leave` : ''].filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' · ');
     const hrs = (n) => fmtHours(Number(n) || 0);
     // 1.13.3: always one row of the five things looked at most, each opening what it counts.
     // Blocked and overloaded share one "Needs you" tile. New ideas and "done this week" are in their own cards below.

@@ -19,6 +19,7 @@ import { renderReview } from './review.js';
 import { store } from '../store.js';
 import { cornerBuddy } from '../mascot.js';
 import { quickBar } from '../theme.js';
+import { waitingTotal, setWaiting } from '../counts.js';
 
 const TABS = [
   { route: 'board', label: 'Morning board', short: 'Morning', icon: 'board' },
@@ -41,23 +42,15 @@ export function renderManager(root, app, route, arg) {
   const tab = TABS.find((t) => t.route === route) ? route : 'board';
   if (tab !== route) history.replaceState(null, '', '#/board');
   const pending = (store.get('cache:mgrPeople')?.pending || []).length;
-  const reviews = store.get('reviewCount') || 0;
+  const reviews = waitingTotal(); // finished tasks to review + everything to approve (counts.js)
   const tabs = TABS.map((t) => (t.route === 'team' && pending ? { ...t, badge: pending }
     : t.route === 'review' && reviews ? { ...t, badge: reviews } : t));
   const content = h('div', { class: 'stack' });
   renderShell(root, { tabs, active: tab, content, buddy: cornerBuddy(app, false, tab), quick: quickBar(app, '#/settings/account') });
 
   // Keep the Review queue badge in step when the board or the queue loads.
-  const onCounts = (n) => {
-    store.set('reviewCount', n);
-    const link = root.querySelector('a[href="#/review"]');
-    if (!link) return;
-    let badge = link.querySelector('.badge');
-    if (!n) { if (badge) badge.remove(); return; }
-    if (!badge) { badge = h('span', { class: 'badge' }); link.append(badge); }
-    badge.textContent = String(n);
-    badge.setAttribute('aria-label', `${n} waiting`);
-  };
+  // Between those, counts.js asks for the numbers once a minute.
+  const onCounts = (reviews, approvals) => setWaiting({ reviews, approvals });
 
   if (tab === 'settings') return renderSettings(content, app, arg ? decodeURIComponent(arg) : '');
   if (tab === 'projects') {

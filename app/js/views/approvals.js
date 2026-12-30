@@ -24,9 +24,11 @@ import { h, mount, card, empty, toast, openSheet, field, confirmDialog } from '.
 import { pageHeader } from './shell.js';
 import { fmtDay, fmtHours, fmtHHMM } from '../fmt.js';
 import { slotText, typeLabel } from '../projects.js';
+import { setWaiting, onMoreWaiting } from '../counts.js';
 
-/** A card that loads and shows everything waiting. onCount(n) is told how many are left. */
-export function approvalsCard(onCount) {
+/** A card that loads and shows everything waiting. The tab's red badge follows how many are left (counts.js). */
+export function approvalsCard() {
+  const onCount = (n) => setWaiting({ approvals: n });
   const box = h('div', { class: 'stack' });
   let data = null;
 
@@ -170,6 +172,7 @@ export function approvalsCard(onCount) {
   };
   draw();
   load();
+  onMoreWaiting(box, () => { load(); });
   return box;
 }
 

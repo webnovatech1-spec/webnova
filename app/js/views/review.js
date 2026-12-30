@@ -19,6 +19,7 @@ import { h, mount, card, empty, toast, chips } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { approvalsCard } from './approvals.js';
 import { fmtDay, fmtHours } from '../fmt.js';
+import { onMoreWaiting } from '../counts.js';
 
 const KEY = 'cache:mgrReviews';
 const RESULT = { approved: 'Approved', auto: 'Auto-approved', revisions: 'Revisions needed', client_issue: 'Client issue' };
@@ -27,13 +28,14 @@ const IMPACT = [{ key: 'low', label: 'Low' }, { key: 'medium', label: 'Medium' }
 export function renderReview(container, app, onCounts) {
   let data = store.get(KEY);
   let showAll = false;
+  let fresh = false; // the saved copy may be old, so it doesn't change the badge
   const body = h('div', { class: 'stack' });
   // New projects and tasks from the team wait for approval at the top (approvals.js).
   mount(container, pageHeader('Review queue', 'One tap per task. Anything not reviewed within 48 hours is approved automatically.'), approvalsCard(), body);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
-    if (onCounts) onCounts(data.queue.length);
+    if (onCounts && fresh) onCounts(data.queue.length);
     mount(body,
       card(`Waiting for review (${data.queue.length})`, data.queue.length
         ? h('ul', { class: 'needs' }, data.queue.map((t) => reviewItem(t, false)))
@@ -48,6 +50,7 @@ export function renderReview(container, app, onCounts) {
     try {
       await api.flush();
       data = await api.read('mgrReviews');
+      fresh = true;
       store.set(KEY, data);
       draw();
     } catch (e) {
@@ -119,4 +122,10 @@ export function renderReview(container, app, onCounts) {
 
   draw();
   load();
+  // More finished tasks came in: fetch them, but never while a review is being filled in.
+  onMoreWaiting(body, () => {
+    if (body.querySelector('.review-form [aria-pressed="true"], .review-form textarea:not([hidden])')) return false;
+    load();
+    return true;
+  });
 }

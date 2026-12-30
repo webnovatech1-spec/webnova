@@ -43,6 +43,11 @@ export function openChat(app) {
   const left = h('p', { class: 'small muted chat-left' }, 'Checking…');
   const input = h('textarea', { class: 'input chat-input', rows: '2', maxlength: String(MAX), placeholder: 'Ask Nova…', 'aria-label': 'Your message' });
   const sendBtn = h('button', { type: 'button', class: 'btn btn-primary chat-send', 'aria-label': 'Send' }, icon('send', 18));
+  // 1.13.5: start over. Clears the chat on this device; the day's message count stays as it is.
+  const newBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-small chat-new', onclick: () => {
+    if (busy) return;
+    msgs = []; store.del('chat'); draw(); input.focus();
+  } }, 'New chat');
   const starters = h('div', { class: 'chips chat-starters' }, (mgr ? STARTERS.manager : STARTERS.member).map((q) =>
     h('button', { type: 'button', class: 'chip', onclick: () => { input.value = q; send(); } }, q)));
 
@@ -55,7 +60,9 @@ export function openChat(app) {
       ? 'Hi! I\'m Nova. Ask me about the team\'s day, what to look at first, or how to do something in the app.'
       : 'Hi! I\'m Nova. Ask me what to do next, how your week is going, or how to do something in the app.' };
     log.replaceChildren(bubble(first), ...msgs.map(bubble));
-    starters.hidden = msgs.length > 0;
+    starters.hidden = msgs.length > 0 || input.disabled;
+    newBtn.hidden = !msgs.length;
+    newBtn.disabled = busy;
     log.scrollTop = log.scrollHeight;
   }
 
@@ -74,8 +81,9 @@ export function openChat(app) {
     const text = input.value.trim();
     if (!text || busy) return;
     busy = true; sendBtn.disabled = true;
-    const history = msgs.filter((m) => !m.error).slice(-6).map((m) => ({ from: m.from, text: m.text }));
-    msgs.push({ from: 'me', text: text.slice(0, MAX) });
+    const history = msgs.filter((m) => !m.error && !m.failed).slice(-6).map((m) => ({ from: m.from, text: m.text }));
+    const mine = { from: 'me', text: text.slice(0, MAX) };
+    msgs.push(mine);
     input.value = '';
     draw();
     const typing = h('div', { class: 'chat-msg chat-nova chat-typing', 'aria-label': 'Nova is typing' },
@@ -86,9 +94,10 @@ export function openChat(app) {
       msgs.push({ from: 'nova', text: r.reply });
       if (r.off) setLeft(0, limit, false); else setLeft(r.left, limit, true);
     } catch (e) {
+      mine.failed = true; // no answer came: shown now, but not saved or sent along with the next message
       msgs.push({ from: 'nova', text: e.message, error: true });
     }
-    saveChat(msgs.filter((m) => !m.error));
+    saveChat(msgs.filter((m) => !m.error && !m.failed));
     busy = false;
     if (!input.disabled) sendBtn.disabled = false;
     draw();
@@ -101,7 +110,7 @@ export function openChat(app) {
   draw();
   const sheet = openSheet({
     title: 'Ask Nova',
-    body: [log, starters, h('div', { class: 'chat-row' }, input, sendBtn), left,
+    body: [newBtn, log, starters, h('div', { class: 'chat-row' }, input, sendBtn), left,
       h('p', { class: 'small muted' }, 'Names are hidden before anything is sent to the AI. Nova can\'t change anything in the app; it tells you where to tap.')],
     actions: [{ label: 'Close' }]
   });
