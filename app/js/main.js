@@ -14,6 +14,7 @@
 import { setAnnouncements } from './announce.js';
 import * as api from './api.js';
 import { keepPushFresh } from './push.js';
+import { startCounts, refreshCounts } from './counts.js';
 import { loadDay, runNotifyAction } from './day.js';
 import { store } from './store.js';
 import { h, mount, icon, toast, confirmDialog, brandLogo } from './ui.js';
@@ -143,6 +144,7 @@ async function refreshBoot() {
     // extra trip to the server every time the app opens.
     if (shapeOf(d.me) !== before) render();
     keepPushFresh();
+    refreshCounts();
     notifyAction();
     setTimeout(prefetch, 4000);
   } catch (e) {
@@ -250,6 +252,7 @@ document.addEventListener('visibilitychange', () => {
 let syncTimer = null;
 function syncNow(tries = 0) {
   syncWanted = true;
+  refreshCounts(); // the red badge, at once (counts.js)
   if (document.hidden || !app.me || !store.get('token')) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
@@ -307,5 +310,6 @@ registerServiceWorker();
 window.addEventListener('hashchange', render);
 updateOfflineBanner();
 render();
+startCounts(app);
 refreshBoot();
 api.flush();

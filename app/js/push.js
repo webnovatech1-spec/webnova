@@ -17,8 +17,9 @@
  * iPhone and iPad: notifications work only in the app added to the Home
  * Screen (iOS 16.4 or later), so the card says so.
  *
- * keepPushFresh(): once a week the token is checked again and saved if
- * Firebase changed it, so notifications don't stop silently.
+ * keepPushFresh(): once a day the token is checked and saved again (1.13.5;
+ * it was once a week, and only if it had changed), so a device the server
+ * lost comes back by itself and notifications don't stop silently.
  */
 import { h, mount, card, icon, toast, chips, openSheet } from './ui.js';
 import * as api from './api.js';
@@ -75,17 +76,18 @@ export async function turnOffPush() {
   store.set('pushDevices', r.devices);
 }
 
-/** Once a week, check the token is still the same (Firebase can change it). Quiet: no messages. */
+/** Once a day, register this device again (Firebase can change the token, or the server can lose it). Quiet: no messages. */
 export async function keepPushFresh() {
   try {
     const push = store.get('push');
     if (!push || !store.get('pushToken') || !supported() || Notification.permission !== 'granted') return;
-    if (Date.now() - (store.get('pushChecked') || 0) < 7 * 86400000) return;
+    if (Date.now() - (store.get('pushChecked') || 0) < 86400000) return;
     const token = await getDeviceToken(push);
     store.set('pushChecked', Date.now());
-    if (token && token !== store.get('pushToken')) {
-      await api.send('savePushToken', { token, device: deviceName() });
+    if (token) {
+      const r = await api.send('savePushToken', { token, device: deviceName() });
       store.set('pushToken', token);
+      store.set('pushDevices', r.devices);
     }
   } catch (e) { /* try again next time */ }
 }
@@ -97,7 +99,7 @@ export function pushCard(who = 'member') {
   let message = '';
 
   const what = who === 'manager'
-    ? ['New projects and tasks waiting for your approval', 'Someone is blocked', 'A new note from someone on the team', 'A break or meeting more than 10 minutes over']
+    ? ['New projects and tasks waiting for your approval', 'Finished tasks ready for your review', 'Someone is blocked', 'A new note from someone on the team', 'A break or meeting more than 10 minutes over']
     : ['A new task for you, and approvals', 'Notes and replies from your manager', 'Reminders: start your day, check out, weekend review',
         'When a task\'s set time starts, and when a break is up'];
 
