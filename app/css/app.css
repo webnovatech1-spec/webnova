@@ -1149,7 +1149,12 @@ a.fig:hover, .fig-link:hover { box-shadow: var(--depth-hover); transform: transl
 .chat-error .chat-text { background: var(--warn-bg); color: var(--warn-ink); }
 .chat-avatar { flex: none; line-height: 0; }
 .chat-row { display: flex; gap: 8px; align-items: flex-end; }
-.chat-input { flex: 1; resize: none; }
+.chat-row .chat-input { flex: 1; resize: none; }
+.chat-new { align-self: flex-end; }
+/* 1.13.5: only the messages scroll, not the whole sheet as well (it still can on a very short screen). */
+.sheet:has(.chat-log) .sheet-body { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; }
+.sheet:has(.chat-log) .sheet-body > * { flex: none; }
+.sheet:has(.chat-log) .sheet-body > .chat-log { flex: 0 1 auto; min-height: 110px; }
 .chat-send { flex: none; width: 48px; padding: 0; }
 .chat-starters .chip { font-size: 14px; }
 .dots { display: inline-flex; gap: 4px; padding: 12px 14px; background: var(--panel-2); border-radius: 14px 14px 14px 4px; }
@@ -1366,3 +1371,6 @@ body::before { content: ''; position: fixed; z-index: -1; pointer-events: none; 
 .figs.figs-board .fig { scroll-snap-align: start; min-width: 0; }
 @media (min-width: 900px) { .figs.figs-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: visible; } }
 @media (min-width: 900px) and (max-width: 1199px) { .figs.figs-board .fig { padding: 14px 14px; } .figs.figs-board .fig-value { font-size: 30px; } }
+/* 1.13.5: the figure stays on one line ("10 of 10"); all five shrink together when the tiles are narrow. */
+.figs.figs-board .fig { container-type: inline-size; }
+.figs.figs-board .fig .fig-value { white-space: nowrap; font-size: clamp(18px, 23cqi, 36px); }
