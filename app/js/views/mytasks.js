@@ -32,8 +32,9 @@ import { serverNow } from '../api.js';
 import { getDay, setDay, loadDay, act, dayEvents, planHours, keepSteps } from '../day.js';
 import { startTask } from './today.js';
 import { repeatSheet } from './tasks.js';
-import { slotText, projectPicker, whenControls, hoursPicker, dailyText, PROJECT_TYPES, typeLabel, stepsButton } from '../projects.js';
+import { slotText, projectPicker, quickProject, whenControls, hoursPicker, dailyText, PROJECT_TYPES, typeLabel, stepsButton } from '../projects.js';
 import { addTaskSheet } from './sheets.js';
+import { refreshNews, hasNews } from './teamwork.js';
 
 const PRIO_OPTIONS = [{ key: 'normal', label: 'Normal' }, { key: 'high', label: 'High' }, { key: 'urgent', label: 'Urgent' }];
 
@@ -50,6 +51,7 @@ export function renderMyTasks(container) {
   dayEvents.addEventListener('change', draw);
   draw();
   loadDay();
+  refreshNews(draw); // the "New messages" label on group projects (teamwork.js)
 }
 
 function sections(d) {
@@ -80,6 +82,7 @@ function sections(d) {
       dd.plan = [...(dd.plan || []), { ...t, hours_today: planHours(t), is_top3: false, logged_today_min: 0 }];
     }).then((r) => { if (r.ok) toast('Added to today\'s plan.'); }) }, icon('plus', 16), 'Add to today');
     const bits = [t.project_name];
+    const prio = t.priority === 'urgent' ? h('span', { class: 'pill pill-alert' }, 'Urgent') : t.priority === 'high' ? h('span', { class: 'pill pill-warn' }, 'High') : null;
     if (t.due_date) bits.push(t.overdue ? `Overdue, was due ${fmtDay(t.due_date)}` : `Due ${fmtDay(t.due_date)}`);
     if (t.time_from) bits.push(slotText(t.time_from, t.time_to));
     if (t.daily_h) bits.push(dailyText(t.daily_h, t.logged_today_min, t.total_min));
@@ -88,7 +91,7 @@ function sections(d) {
     if (t.repeat) bits.push('Repeats');
     const rems = t.draft ? [] : remOf('task', t.id);
     return h('li', { class: 'task' }, h('div', { class: 'task-row' },
-      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
+      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title, prio),
         h('p', { class: 'task-meta' + (t.overdue ? ' text-alert' : '') }, bits.filter(Boolean).join(' · ')),
         reminderLine(rems),
         // 1.13.4: its checklist ("2 of 5 steps", or "Add steps"). No approval needed.
@@ -97,10 +100,10 @@ function sections(d) {
         t.review_status === 'revisions' ? h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-warn' }, 'Revisions needed')) : null,
         t.draft ? null : editState(d, 'task', t.id)),
       h('div', { class: 'task-pills' },
-        t.priority === 'urgent' ? h('span', { class: 'pill pill-alert' }, 'Urgent') : t.priority === 'high' ? h('span', { class: 'pill pill-warn' }, 'High') : null,
-        t.draft ? null : bellButton('task', t, rems),
+        // The main action first, then Edit and the reminder bell (1.16).
+        action,
         t.draft ? null : editButton(() => editTaskSheet(t), t.title),
-        action)));
+        t.draft ? null : bellButton('task', t, rems))));
   };
   const group = (title, list, hint) => (list.length
     ? card(`${title} (${list.length})`, hint ? h('p', { class: 'small muted' }, hint) : null, h('ul', { class: 'task-list' }, list.map(row)))
@@ -259,16 +262,30 @@ function editTaskSheet(t) {
 /** My projects: the projects they are on, with Edit (a change waits for approval). */
 function projectsCard(d) {
   const list = d.projects || [];
-  if (!list.length) return null;
-  return card('My projects',
-    h('p', { class: 'small muted' }, 'Projects you are on. To change one, tap Edit: your manager (or their deputy) approves it first.'),
+  const add = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: newProjectSheet }, icon('plus', 16), 'New project');
+  return card(null, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'My projects'), add),
+    h('p', { class: 'small muted' }, list.length ? 'Open a project to see its tasks and, in a group project, write to your teammates. To change one, tap Edit: your manager (or their deputy) approves it first.'
+      : 'No projects yet. Start one for yourself or with teammates; your manager (or their deputy) approves it first.'),
     h('ul', { class: 'task-list' }, list.map((p) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, p.name),
         h('p', { class: 'task-meta' }, [p.client, typeLabel(p.type), p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
           p.daily_h ? `About ${fmtHours(p.daily_h)} a day` : ''].filter(Boolean).join(' · ')),
+        (p.team || []).length ? h('p', { class: 'task-meta' }, h('span', { class: 'pill' }, 'Group project'), ` With ${p.team.join(', ')}`) : null,
         editState(d, 'project', p.id)),
       h('div', { class: 'task-pills' }, p.pending ? h('span', { class: 'pill pill-warn' }, 'Waiting for approval') : null,
+        hasNews(p.id) ? h('span', { class: 'pill pill-accent' }, 'New messages') : null,
+        h('a', { class: 'btn btn-small btn-ghost', href: `#/tasks/${encodeURIComponent(p.id)}`, 'aria-label': `Open ${p.name}` }, icon('folder', 16), 'Open'),
         editButton(() => editProjectSheet(p), p.name)))))));
+}
+
+/** Start a project, alone or with teammates (it waits for approval). */
+function newProjectSheet() {
+  const sheet = openSheet({ title: 'New project', body: [quickProject((p) => {
+    const dd = getDay();
+    if (dd) setDay({ ...dd, projects: [...(dd.projects || []), p] });
+    sheet.close();
+    toast(`Project "${p.name}" sent for approval.`);
+  }, { member: true, open: true })], actions: [{ label: 'Cancel' }] });
 }
 
 /** Ask to change a project: name, client, type, deadline, hours budget, hours a day (not who is on it). */

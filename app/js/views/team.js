@@ -22,16 +22,21 @@ import { pageHeader } from './shell.js';
 import { fmtHours } from '../fmt.js';
 import { GRID } from './morning.js';
 import { renderPerson } from './person.js';
+import { renderWork, monthTable } from './work.js';
 import { renderPeople, PEOPLE_KEY } from './people.js';
 
 const LIST_KEY = 'cache:mgrTeam';
 
-export function renderTeam(container, app, arg) {
-  if (arg && arg !== 'manage') return renderPerson(container, app, arg);
+export function renderTeam(container, app, arg, sub) {
+  // #/team/<id>/report and /work: that person's monthly report and work history (work.js, 1.16).
+  if (arg && !['manage', 'reports'].includes(arg)) {
+    const base = `#/team/${encodeURIComponent(arg)}`;
+    return sub === 'report' || sub === 'work' ? renderWork(container, { sub, userId: arg, base, back: { href: base, label: 'Their page' } }) : renderPerson(container, app, arg);
+  }
   // Two sections: this week's progress, and managing people (people.js).
   const waiting = (store.get(PEOPLE_KEY)?.pending || []).length;
   const nav = h('nav', { class: 'subnav', 'aria-label': 'Team sections' },
-    [['', 'This week', '#/team'], ['manage', waiting ? `Manage people (${waiting} waiting)` : 'Manage people', '#/team/manage']].map(([k, label, href]) => {
+    [['', 'This week', '#/team'], ['reports', 'Monthly reports', '#/team/reports'], ['manage', waiting ? `Manage people (${waiting} waiting)` : 'Manage people', '#/team/manage']].map(([k, label, href]) => {
       const on = (arg || '') === k;
       return h('a', { href, class: 'chip' + (on ? ' chip-on' : ''), 'aria-current': on ? 'page' : null }, label);
     }));
@@ -39,6 +44,10 @@ export function renderTeam(container, app, arg) {
   if (arg === 'manage') {
     mount(container, pageHeader('Team', 'Approve sign-ups and manage everyone\'s access and role.'), nav, body);
     return renderPeople(body, app);
+  }
+  if (arg === 'reports') {
+    mount(container, pageHeader('Team', 'Everyone\'s month at a glance. Open a name for their full report.'), nav, body);
+    return monthTable(body);
   }
   let data = store.get(LIST_KEY);
   mount(container, pageHeader('Team', 'How everyone is doing this week. Open a name for their page.'), nav, body);

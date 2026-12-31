@@ -35,6 +35,7 @@ import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
+import { projectRoom } from './teamwork.js';
 import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText, estimatePicker, hoursPicker, stepsText, stepsEditor } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
@@ -62,6 +63,9 @@ export function renderTasks(container, app, where) {
   let sdata = store.get(SETTINGS_KEY);   // projects with their overview (shared with Settings)
   const f = { person: view === 'all' ? (where.id || '') : '', project: '', status: where.status || 'open', q: '' };
   const body = h('div', { class: 'stack' });
+  // Group project: the messages between its people (1.16). Made once, so typing survives a redraw.
+  let room = null;
+  const roomOf = (p) => ((p.people_names || []).length > 1 ? (room = room || projectRoom(p.id, { tasks: false })) : null);
   const assignBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
     if (!data) { toast('Still loading. Try again in a moment.'); return; }
     assignSheet({ people: data.people, projects: data.projects, projectId: view === 'project' ? where.id : '', action: 'mgrAssignTask', withNote: 'note',
@@ -113,7 +117,7 @@ export function renderTasks(container, app, where) {
     const head = card(null,
       h('a', { class: 'btn btn-ghost btn-small back-link', href: '#/projects' }, icon('back', 16), 'Projects'),
       projectList([p], { onEdit: (x) => projectSheet(x, onSaved, peopleList()) }));
-    drawTasks(p, head);
+    drawTasks(p, [head, roomOf(p)]);
   }
 
   // ---- A task list with filters (all tasks, or one project's) ----

@@ -71,7 +71,7 @@ export function approvalsCard() {
 
   const projectItem = (p) => h('li', { class: 'need' },
     h('p', null, h('strong', null, p.name), ' ', h('span', { class: 'pill' }, typeLabel(p.type))),
-    h('p', { class: 'need-detail' }, [`New project from ${p.person_name}`, p.client ? `Client: ${p.client}` : '', p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
+    h('p', { class: 'need-detail' }, [`New project from ${p.person_name}`, p.team && p.team.length ? `Group project with ${p.team.join(', ')}` : '', p.client ? `Client: ${p.client}` : '', p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
       p.daily_h ? `About ${fmtHours(p.daily_h)} a day` : ''].filter(Boolean).join(' · ')),
     buttons(p, p.name));
 

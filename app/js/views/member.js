@@ -15,6 +15,8 @@ import { renderShell } from './shell.js';
 import { renderToday } from './today.js';
 import { renderProgress } from './progress.js';
 import { renderMyTasks } from './mytasks.js';
+import { renderProjectPage } from './teamwork.js';
+import { renderWork } from './work.js';
 import { renderBoard } from './board.js';
 import { renderMe } from './me.js';
 import { renderAssign } from './assign.js';
@@ -36,25 +38,28 @@ const TABS = [
   { route: 'me', label: 'Me', icon: 'me' }
 ];
 
-export function renderMember(root, app, route) {
+export function renderMember(root, app, route, arg) {
   const tabs = TABS.filter((t) => (!t.assigners || app.me.can_assign) && (!t.approvers || app.me.can_approve))
     .map((t) => (t.approvers && waitingTotal() ? { ...t, badge: waitingTotal() } : t)); // the deputy's badge (counts.js)
   const tab = tabs.find((t) => t.route === route) ? route : 'today';
   if (tab !== route) history.replaceState(null, '', '#/today');
   const content = h('div', { class: 'stack' });
   const fab = h('button', { type: 'button', class: 'fab', 'aria-label': 'Add: task, time, idea, shout-out or blocker', onclick: () => plusMenu(app) }, icon('plus', 28));
-  // Nova sits in the corner of every tab except Today, which has its own Nova card.
+  // Nova sits in the corner of every tab (on Today too since 1.16).
+  // Today has no floating +: its task card has Add task, and the timer's More has Add time.
   // The manager's announcements sit above every screen (announce.js).
   startAnnouncePolling();
   // Computer: the + becomes a small Add button on the right of My tasks in the side menu (the floating + is for phones).
   const add = h('button', { type: 'button', class: 'nav-add', title: 'Add a task, time, idea, shout-out or blocker', 'aria-label': 'Add: task, time, idea, shout-out or blocker', onclick: () => plusMenu(app) },
     icon('plus', 16));
-  renderShell(root, { tabs, active: tab, content, fab, add, addTo: 'tasks', buddy: tab === 'today' ? null : cornerBuddy(app, true, tab), notice: [announceBar(), tab === 'today' ? null : timerBar(app)], quick: quickBar(app, '#/me') });
+  renderShell(root, { tabs, active: tab, content, fab: tab === 'today' ? null : fab, add, addTo: 'tasks', buddy: cornerBuddy(app, tab !== 'today', tab), notice: [announceBar(), tab === 'today' ? null : timerBar(app)], quick: quickBar(app, '#/me') });
   if (tab === 'today') return renderToday(content, app);
-  if (tab === 'tasks') return renderMyTasks(content);
+  // #/tasks/<project id>: that project's page (teamwork.js). #/me/report and #/me/work: my report and history (work.js).
+  if (tab === 'tasks') return arg ? renderProjectPage(content, decodeURIComponent(arg)) : renderMyTasks(content);
   if (tab === 'progress') return renderProgress(content);
   if (tab === 'team') return renderBoard(content);
   if (tab === 'assign') return renderAssign(content);
   if (tab === 'approvals') return renderApprovals(content);
+  if (arg === 'report' || arg === 'work') return renderWork(content, { sub: arg, base: '#/me', back: { href: '#/me', label: 'Me' } });
   content.append(renderMe(app));
 }

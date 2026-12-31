@@ -217,7 +217,7 @@ function addTimeFromMenu(app) {
 // ---- Add task --------------------------------------------------------------------------
 /**
  * addTaskSheet(app, prefill): prefill { title, project_id, estimate_h, daily_h } is optional
- * (used by "Split it", and by "Add again" on a finished task in My tasks, 1.13.4).
+ * (used by "Make it smaller", and by "Add again" on a finished task in My tasks, 1.13.4).
  */
 export function addTaskSheet(app, prefill = {}) {
   const d = needDay();
@@ -285,7 +285,7 @@ export function addTaskSheet(app, prefill = {}) {
  * block: an existing block to edit (or nothing to add one).
  * overtime: the day has no shift, so its times are read on the calendar day.
  */
-export function blockSheet(app, { block = null, workDate, overtime = false }) {
+export function blockSheet(app, { block = null, workDate, overtime = false, task = null }) {
   const d = needDay();
   if (!d) return;
   if (block && block.id.startsWith('local-')) { toast('This block is still being saved. Try again in a moment.'); return; }
@@ -296,10 +296,11 @@ export function blockSheet(app, { block = null, workDate, overtime = false }) {
   const tasks = [];
   [...(d.plan || []), ...(d.open_tasks || [])].forEach((t) => { if (!t.draft && !tasks.some((x) => x.id === t.id)) tasks.push(t); });
   if (block && block.task_id && !tasks.some((t) => t.id === block.task_id)) tasks.push({ id: block.task_id, title: block.task_title || 'Task' });
+  if (task && !tasks.some((t) => t.id === task.id)) tasks.push(task); // "Add time" from a task: it is chosen already
 
   const taskSel = h('select', { class: 'input' },
     h('option', { value: '' }, 'Choose a task'),
-    tasks.map((t) => h('option', { value: t.id, selected: block && block.task_id === t.id }, t.title)));
+    tasks.map((t) => h('option', { value: t.id, selected: block ? block.task_id === t.id : !!task && task.id === t.id }, t.title)));
   const taskField = field('Task', taskSel);
   const type = chips({
     label: 'What was it?',

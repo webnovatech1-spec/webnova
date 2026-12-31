@@ -33,7 +33,7 @@ const TABS = [
 // Projects left Settings for Team and the Projects tab.
 const MOVED = { 'settings/people': '#/team/manage', 'settings/projects': '#/projects' };
 
-export function renderManager(root, app, route, arg) {
+export function renderManager(root, app, route, arg, sub) {
   const moved = MOVED[`${route}/${arg || ''}`];
   if (moved) { history.replaceState(null, '', moved); [route, arg] = moved.slice(2).split('/'); }
   // #/tasks and #/tasks/<person id> (the Morning board's "Open their tasks") show All tasks in Projects.
@@ -60,7 +60,7 @@ export function renderManager(root, app, route, arg) {
       : id ? { view: 'project', id } : { view: 'projects' };
     return renderTasks(content, app, where);
   }
-  if (tab === 'team') return renderTeam(content, app, arg ? decodeURIComponent(arg) : '');
+  if (tab === 'team') return renderTeam(content, app, arg ? decodeURIComponent(arg) : '', sub);
   if (tab === 'review') return renderReview(content, app, onCounts);
   // #/board/announcements: the Announcements page (opened from the Morning board's header button).
   if (arg === 'announcements') return renderAnnouncements(content, pageHeader);

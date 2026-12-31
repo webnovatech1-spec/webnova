@@ -1,7 +1,7 @@
 /*
  * timerbar.js — The small timer bar at the top of every member tab except
  * Today (1.13.3): what is running (one task, two tasks together, a break,
- * meeting or learning), the clock, and Stop / Switch / Fix times, so the
+ * meeting or learning), the clock, and Pause / Switch / Fix times, so the
  * timer can be handled from anywhere in the app.
  *
  * It shows this device's copy of the day (day.js) and redraws whenever that
@@ -43,7 +43,7 @@ function barFor(d, app) {
       h('span', { class: 'timer-bar-what' }, what),
       h('span', { class: 'timer-bar-clock', 'data-since': start, role: 'timer' }, fmtElapsed(serverNow() - new Date(start)))),
     h('span', { class: 'timer-bar-btns' },
-      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'bar-switch', onclick: () => switchSheet(app) }, icon('switch', 16), h('span', { class: 'timer-bar-label' }, 'Switch')),
-      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'bar-fix', onclick: () => fixTimerSheet(app) }, icon('clock', 16), h('span', { class: 'timer-bar-label' }, 'Fix')),
-      h('button', { type: 'button', class: 'btn btn-small btn-ghost btn-stop', 'data-key': 'bar-stop', onclick: () => stopTimer() }, icon('stop', 16), h('span', { class: 'timer-bar-label' }, 'Stop'))));
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Switch task', 'data-key': 'bar-switch', onclick: () => switchSheet(app) }, icon('switch', 16), h('span', { class: 'timer-bar-label' }, 'Switch')),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': 'Fix times', 'data-key': 'bar-fix', onclick: () => fixTimerSheet(app) }, icon('clock', 16), h('span', { class: 'timer-bar-label' }, 'Fix')),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost btn-stop', 'aria-label': 'Pause', 'data-key': 'bar-stop', onclick: () => stopTimer() }, icon('pause', 16, true), h('span', { class: 'timer-bar-label' }, 'Pause'))));
 }
