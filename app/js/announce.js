@@ -15,15 +15,17 @@
  *                           with how many are live.
  *   renderAnnouncements() — the Announcements page (#/board/announcements):
  *                           post one (Normal or Important, shown until a date,
- *                           to everyone or to chosen people), edit or remove a
- *                           live one, see "Seen by 4 of 6" with names, and
- *                           post a past one again.
+ *                           to everyone or to chosen people), now or at a
+ *                           chosen date and time (1.14: it waits under
+ *                           "Scheduled", where it can be edited, posted now or
+ *                           cancelled), edit or remove a live one, see "Seen
+ *                           by 4 of 6" with names, and post a past one again.
  *
  * Text is shown with textContent only (never as HTML).
  */
 import { h, mount, icon, toast, openSheet, chips, card, field, confirmDialog } from './ui.js';
 // (The page header is passed in by the caller, so this file needs nothing from views/.)
-import { dateKey, addDaysKey, fmtDay } from './fmt.js';
+import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, hhmmOf } from './fmt.js';
 import * as api from './api.js';
 import { store } from './store.js';
 import { novaEvent } from './mascot.js';
@@ -146,6 +148,7 @@ export function announceButton() {
 
 const firstNames = (arr) => arr.length <= 2 ? arr.map((n) => n.split(' ')[0]).join(', ')
   : `${arr.slice(0, 2).map((n) => n.split(' ')[0]).join(', ')} +${arr.length - 2}`;
+const goesOut = (iso) => `${fmtDate(iso)}, ${fmtTime(iso)}`; // "Sat 2 Jan, 9:00 am" (Karachi)
 const toLabel = (a) => a.to === 'all' ? 'Everyone' : firstNames(a.to);
 
 /** The Announcements page (manager): live ones to edit or remove, who has seen them, past ones to post again. */
@@ -156,18 +159,28 @@ export function renderAnnouncements(container, header) {
   const liveBox = h('div', { class: 'stack-tight' });
   const pastBox = h('div', { class: 'stack-tight' });
   const liveTitle = h('h2', { class: 'card-title' }, 'Live now');
+  const waitBox = h('div', { class: 'stack-tight' });
+  const waitTitle = h('h2', { class: 'card-title' }, 'Scheduled');
+  const waitCard = card(null, h('div', { class: 'card-head' }, h('div', null, waitTitle,
+    h('p', { class: 'small muted' }, 'Only you see these. Each goes out by itself, up to 5 minutes after its time.'))), waitBox);
+  waitCard.hidden = true;
   mount(container, back, header('Announcements', 'Shown at the top of your team\'s app. Up to 3 can be live at a time.', add),
     h('div', { class: 'stack' },
       card(null, h('div', { class: 'card-head' }, liveTitle), liveBox),
+      waitCard,
       card(null, h('div', { class: 'card-head' }, h('div', null, h('h2', { class: 'card-title' }, 'Past'),
         h('p', { class: 'small muted' }, 'Ended or removed. Post one again to reuse it.'))), pastBox)));
 
   const draw = () => {
     const live = data ? data.live : [], past = data ? data.past || [] : [];
+    const waiting = data ? data.waiting || [] : [];
     const max = (data && data.max) || 3, full = live.length >= max;
-    add.disabled = full;
-    add.title = full ? `Up to ${max} can be live at once. Remove one first.` : '';
-    liveTitle.textContent = data ? `Live now · ${live.length} of ${max}` : 'Live now';
+    add.disabled = full && !(data && data.can_schedule); // full: a new one can still be scheduled
+    add.title = !full ? '' : data.can_schedule ? `${max} are live, so a new one can only be scheduled for later.` : `Up to ${max} can be live at once. Remove one first.`;
+    liveTitle.textContent = !data ? 'Live now' : live.length > max ? `Live now · ${live.length}` : `Live now · ${live.length} of ${max}`;
+    waitCard.hidden = !waiting.length;
+    waitTitle.textContent = `Scheduled · ${waiting.length}`;
+    mount(waitBox, waiting.length ? h('div', { class: 'ann-list' }, waiting.map(waitRow)) : null);
     if (!data) { mount(liveBox, h('p', { class: 'muted small' }, 'Loading…')); mount(pastBox); return; }
     mount(liveBox, live.length ? h('div', { class: 'ann-list' }, live.map(liveRow))
       : h('div', { class: 'ann-hero' },
@@ -197,10 +210,25 @@ export function renderAnnouncements(container, header) {
         h('button', { type: 'button', class: 'icon-btn ann-remove', 'aria-label': 'Remove this announcement', title: 'Remove', onclick: () => remove(a) }, icon('close', 18))));
   };
 
+  const waitRow = (a) => {
+    const due = new Date(a.post_at) <= api.serverNow();
+    return h('div', { class: 'ann ann-wait-row ann-' + a.level },
+      h('span', { class: 'ann-icon', 'aria-hidden': 'true' }, icon('clock', 18)),
+      h('div', { class: 'ann-body' },
+        h('p', { class: 'ann-goes' }, due ? 'Going out in the next few minutes' : 'Goes out ' + goesOut(a.post_at)),
+        top(a, [a.ends_on ? h('span', { class: 'ann-from' }, 'until ' + fmtDay(a.ends_on)) : null]),
+        h('p', { class: 'ann-text' }, a.text)),
+      h('div', { class: 'ann-actions' },
+        h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => postNow(a) }, 'Post now'),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => compose({ edit: a }) }, 'Edit'),
+        h('button', { type: 'button', class: 'icon-btn ann-remove', 'aria-label': 'Cancel this scheduled announcement', title: 'Cancel it', onclick: () => remove(a) }, icon('close', 18))));
+  };
+
   const pastRow = (a) => h('div', { class: 'ann ann-past-row ann-' + a.level },
     h('span', { class: 'ann-icon', 'aria-hidden': 'true' }, icon('megaphone', 18)),
     h('div', { class: 'ann-body' },
-      top(a, [h('span', { class: 'ann-from' }, `${when(a.created_at)} · ${a.removed ? 'removed' : 'ended ' + fmtDay(a.ends_on)} · seen by ${a.seen_count}`)]),
+      top(a, [h('span', { class: 'ann-from' }, a.cancelled ? 'cancelled before it went out'
+        : `${when(a.created_at)} · ${a.removed ? 'removed' : 'ended ' + fmtDay(a.ends_on)} · seen by ${a.seen_count}`)]),
       h('p', { class: 'ann-text' }, a.text)),
     h('div', { class: 'ann-actions' },
       h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => compose({ again: a }) }, 'Post again')));
@@ -218,14 +246,29 @@ export function renderAnnouncements(container, header) {
       names('Seen', a.seen), names('Not yet', a.not_seen)], actions: [{ label: 'Close', kind: 'primary' }] });
   }
 
+  async function postNow(a) {
+    if (!(await confirmDialog('Post it now?', `It goes to ${a.to === 'all' ? 'everyone' : toLabel(a)} right away instead of ${goesOut(a.post_at)}.`, 'Post now'))) return;
+    try { saved(await api.send('mgrAnnounceNow', { id: a.id }), 'Posted.'); } catch (e) { toast(e.message, 'error'); load(); }
+  }
+
   async function remove(a) {
+    if (a.post_at) {
+      if (!(await confirmDialog('Cancel this announcement?', 'It won\'t go out. You can use it again from Past.', 'Cancel it', true))) return;
+      try { saved(await api.send('mgrAnnounceRemove', { id: a.id }), 'Cancelled. It won\'t go out.'); } catch (e) { toast(e.message, 'error'); }
+      return;
+    }
     if (!(await confirmDialog('Remove this announcement?', 'It disappears from your team\'s app now. You can post it again from Past.', 'Remove', true))) return;
     try { saved(await api.send('mgrAnnounceRemove', { id: a.id }), 'Removed.'); } catch (e) { toast(e.message, 'error'); }
   }
 
-  /** New, Edit (opts.edit) or Post again (opts.again). Edit keeps who it is for and sends no new notification. */
+  /**
+   * New, Edit (opts.edit) or Post again (opts.again). Editing a live one keeps who it is for and
+   * sends no new notification. Editing a scheduled one can change everything, also when it goes out.
+   */
   function compose(opts = {}) {
-    const src = opts.edit || opts.again || null, editing = !!opts.edit;
+    const src = opts.edit || opts.again || null, waiting = !!(opts.edit && opts.edit.post_at), editing = !!opts.edit && !waiting;
+    const full = !!data && data.live.length >= (data.max || 3);
+    const canLater = !!(data && data.can_schedule) && !editing;
     const max = (data && data.max_text) || 280, days = (data && data.max_days) || 60;
     const people = (data && data.people) || [];
     const today = dateKey(api.serverNow());
@@ -233,9 +276,9 @@ export function renderAnnouncements(container, header) {
     if (src) text.value = src.text;
     const count = h('span', { class: 'field-hint ann-count' }, `${text.value.length} / ${max}`);
     text.addEventListener('input', () => { count.textContent = `${text.value.length} / ${max}`; });
-    // Who it goes to (not for Edit).
-    const againIds = opts.again && opts.again.to !== 'all' ? (opts.again.to_ids || []).filter((id) => people.some((p) => p.id === id)) : [];
-    let to = againIds.length ? 'some' : 'all', chosen = againIds.slice();
+    // Who it goes to (fixed once it is live).
+    const againIds = src && !editing && src.to !== 'all' ? (src.to_ids || []).filter((id) => people.some((p) => p.id === id)) : [];
+    let to = src && !editing && src.to !== 'all' ? 'some' : 'all', chosen = againIds.slice();
     const who = chips({ label: 'Tap the names', multi: true, value: chosen, options: people.map((p) => ({ key: p.id, label: p.name })),
       onChange: (v) => { chosen = v; sync(); } });
     const whoBox = h('div', { class: 'ann-who', hidden: to !== 'some' }, who.el);
@@ -243,29 +286,53 @@ export function renderAnnouncements(container, header) {
       onChange: (v) => { to = v; whoBox.hidden = v !== 'some'; sync(); } });
     let level = src ? src.level : 'info';
     const lv = chips({ label: 'How important', value: level, options: [{ key: 'info', label: 'Normal' }, { key: 'important', label: 'Important' }], onChange: (v) => { level = v; } });
-    const endVal = editing && src.ends_on >= today ? src.ends_on : addDaysKey(today, 7);
-    const ends = h('input', { type: 'date', class: 'input input-compact', value: endVal, min: today, max: addDaysKey(today, days) });
+    // When: now, or at a date and time (Karachi). "Show until" follows the day it goes out until it is changed by hand.
+    let later = waiting || (canLater && full);
+    const postDate = h('input', { type: 'date', class: 'input', value: waiting ? dateKey(src.post_at) : addDaysKey(today, 1), min: today, max: addDaysKey(today, days) });
+    const postTime = h('input', { type: 'time', class: 'input', step: '300', value: waiting ? hhmmOf(src.post_at) : '09:00' });
+    const day = () => (later && postDate.value) || today;
+    const ends = h('input', { type: 'date', class: 'input input-compact' });
+    let endsPicked = !!opts.edit && src.ends_on >= today;
+    if (endsPicked) ends.value = src.ends_on;
+    const syncEnds = () => {
+      ends.min = day(); ends.max = addDaysKey(day(), days);
+      if (!endsPicked || !ends.value || ends.value < ends.min || ends.value > ends.max) { ends.value = addDaysKey(day(), 7); endsPicked = false; }
+    };
+    ends.addEventListener('change', () => { endsPicked = !!ends.value; });
+    const laterBox = h('div', { class: 'ann-who', hidden: !later }, h('div', { class: 'row-2' }, field('Date', postDate), field('Time', postTime)));
+    const whenChips = chips({ label: 'When', value: later ? 'later' : 'now', options: [{ key: 'now', label: 'Now' }, { key: 'later', label: 'Later' }],
+      onChange: (v) => { later = v === 'later'; laterBox.hidden = !later; syncEnds(); sync(); } });
+    const picked = () => later && postDate.value && postTime.value ? `${postDate.value}T${postTime.value}:00+05:00` : '';
+    [postDate, postTime].forEach((el) => el.addEventListener('change', () => { syncEnds(); sync(); }));
+    syncEnds();
     const err = h('p', { class: 'form-error', role: 'alert' });
-    const label = () => editing ? 'Save changes' : to === 'all' ? 'Send to everyone'
-      : chosen.length ? `Send to ${chosen.length} ${chosen.length === 1 ? 'person' : 'people'}` : 'Choose people first';
-    const sync = () => { const b = [...document.querySelectorAll('.sheet-actions .btn-primary')].pop(); if (b) b.textContent = label(); };
+    const label = () => editing || waiting ? 'Save changes' : to === 'some' && !chosen.length ? 'Choose people first'
+      : later ? 'Schedule' : to === 'all' ? 'Send to everyone' : chosen.length ? `Send to ${chosen.length} ${chosen.length === 1 ? 'person' : 'people'}` : 'Choose people first';
+    const sync = () => { const b = [...document.querySelectorAll('.sheet-actions .btn-primary')].pop(); if (b) b.textContent = label(); note.textContent = noteText(); };
     const audience = editing ? [h('p', { class: 'field-hint' }, `Goes to: ${toLabel(src)}. To send it to other people, remove it and post a new one.`)]
       : [toChips.el, whoBox];
-    const note = editing ? 'No new phone notification is sent. Who has seen it stays the same.'
+    const noteText = () => editing ? 'No new phone notification is sent. Who has seen it stays the same.'
+      : later ? (picked() ? `Goes out ${goesOut(picked())}, up to 5 minutes late, with a phone notification. Until then only you see it.` : 'Choose the date and time it should go out.')
       : 'They get a phone notification that you posted an announcement, without the message itself. They can close it or be reminded later.';
-    openSheet({ title: editing ? 'Edit announcement' : opts.again ? 'Post again' : 'New announcement',
-      body: [field('Message', text), count, ...audience, lv.el, field('Show until', ends, `Up to ${days} days. It also goes away when you remove it.`),
-        h('p', { class: 'field-hint' }, note), err],
+    const note = h('p', { class: 'field-hint' }, noteText());
+    openSheet({ title: waiting ? 'Edit scheduled announcement' : editing ? 'Edit announcement' : opts.again ? 'Post again' : 'New announcement',
+      body: [field('Message', text), count, ...audience, lv.el, canLater && !waiting ? whenChips.el : null, canLater ? laterBox : null, field('Show until', ends, `Up to ${days} days. It also goes away when you remove it.`),
+        note, err],
       actions: [{ label: 'Cancel' }, { label: label(), kind: 'primary', onClick: async () => {
         err.textContent = '';
         if (!text.value.trim()) { err.textContent = 'Please write the announcement.'; return false; }
         if (!editing && to === 'some' && !chosen.length) { err.textContent = 'Choose at least one person, or send it to everyone.'; return false; }
+        if (later && !picked()) { err.textContent = 'Choose the date and time it should go out.'; return false; }
+        if (later && new Date(picked()) <= api.serverNow()) { err.textContent = waiting ? 'That time has already passed. Choose a later time.' : 'That time has already passed. Choose a later time, or Now.'; return false; }
+        const plan = { text: text.value.trim(), level, ends_on: ends.value, to: to === 'all' ? 'all' : chosen, post_date: postDate.value, post_time: postTime.value };
         try {
-          if (editing) saved(await api.send('mgrAnnounceEdit', { id: src.id, text: text.value.trim(), level, ends_on: ends.value }), 'Saved.');
+          if (waiting) saved(await api.send('mgrAnnounceEdit', { id: src.id, scheduled: true, ...plan }), `Saved. It goes out ${goesOut(picked())}.`);
+          else if (later) saved(await api.send('mgrAnnounce', { later: true, ...plan }), `Scheduled for ${goesOut(picked())}.`);
+          else if (editing) saved(await api.send('mgrAnnounceEdit', { id: src.id, text: text.value.trim(), level, ends_on: ends.value }), 'Saved.');
           else saved(await api.send('mgrAnnounce', { text: text.value.trim(), level, ends_on: ends.value, to: to === 'all' ? 'all' : chosen }),
             to === 'all' ? 'Sent to everyone.' : `Sent to ${chosen.length} ${chosen.length === 1 ? 'person' : 'people'}.`);
           return true;
-        } catch (e) { err.textContent = e.message; return false; }
+        } catch (e) { err.textContent = e.message; if (waiting) load(); return false; }
       } }] });
     setTimeout(() => text.focus(), 50);
   }
