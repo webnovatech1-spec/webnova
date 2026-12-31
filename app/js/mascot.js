@@ -38,6 +38,7 @@ import { h, chips } from './ui.js';
 import { store } from './store.js';
 import { serverNow } from './api.js';
 import { openChat } from './views/chat.js';
+import { previewParty } from './party.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
@@ -52,6 +53,7 @@ const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /** An SVG element with attributes. */
+export { s as svgEl };
 function s(tag, attrs, ...kids) {
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
@@ -67,7 +69,7 @@ const stroke = (w) => ({ fill: 'none', stroke: INK, 'stroke-width': w, 'stroke-l
  * Coordinates (viewBox 120 x 120): planet centre 60,56, radius 34; the
  * floor is at y 114.
  */
-function drawNova(size, full) {
+export function drawNova(size, full) {
   const id = 'nova' + (++uid);
   const p = {};
   const eye = (cx) => {
@@ -138,7 +140,7 @@ function drawNova(size, full) {
 }
 
 /** Shows one look: eyes 'normal' | 'happy' | 'closed' | 'dizzy', and a mouth. */
-function setFace(p, eyes, mouth) {
+export function setFace(p, eyes, mouth) {
   if (p._eyes === eyes && p._mouth === mouth) return;
   p._eyes = eyes; p._mouth = mouth;
   for (const e of p.eyes) {
@@ -739,7 +741,12 @@ export function buddySwitch(app) {
   const c = chips({ label: 'Nova, the planet buddy', value: buddyOn() ? 'on' : 'off',
     options: [{ key: 'on', label: 'On' }, { key: 'off', label: 'Off' }],
     onChange: (v) => { setBuddy(v === 'on'); app.render(); } });
-  return h('div', null, c.el, h('p', { class: 'field-hint' }, 'Nova cheers you on and opens the AI chat. This setting is for this device.'));
+  // The manager can look at Nova's special days (party.js) at any time.
+  const looks = app.me && app.me.is_manager && buddyOn() ? h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Nova\'s special days'),
+    h('div', { class: 'chips' }, [['newyear', 'New Year'], ['monday', 'Monday'], ['weekend', 'Saturday'], ['green', '14 August']]
+      .map(([k, label]) => h('button', { type: 'button', class: 'chip', onclick: () => previewParty(k, app.me.name) }, label))),
+    h('p', { class: 'field-hint' }, 'Tap one to see it. Everyone gets it by itself the first time they open the app that day (also on 23 March).')) : null;
+  return h('div', null, c.el, h('p', { class: 'field-hint' }, 'Nova cheers you on and opens the AI chat. This setting is for this device.'), looks);
 }
 
 /** Tell Nova something happened (used by day.js and wrapup.js). */

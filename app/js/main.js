@@ -17,6 +17,7 @@ import { keepPushFresh } from './push.js';
 import { startCounts, refreshCounts } from './counts.js';
 import { loadDay, runNotifyAction } from './day.js';
 import { store } from './store.js';
+import { checkParty } from './party.js';
 import { h, mount, icon, toast, confirmDialog, brandLogo } from './ui.js';
 import { renderSignIn } from './views/signin.js';
 import { renderSetup } from './views/setup.js';
@@ -89,7 +90,7 @@ function parts() {
 
 function render() {
   const root = document.getElementById('app');
-  const [route, arg] = parts();
+  const [route, arg, sub] = parts();
   const token = store.get('token');
 
   if (!token) {
@@ -115,8 +116,9 @@ function render() {
     return renderWaiting(root, app);
   }
 
-  if (me.is_manager) return renderManager(root, app, route || 'board', arg);
-  return renderMember(root, app, route || 'today');
+  checkParty(app, calm); // party.js: Nova's special days, once a day
+  if (me.is_manager) return renderManager(root, app, route || 'board', arg, sub);
+  return renderMember(root, app, route || 'today', arg);
 }
 
 /** What decides which screens and menu a person sees. If it hasn't changed, the screen isn't redrawn after boot (1.13.1). */
@@ -303,6 +305,12 @@ async function prefetch() {
     try { store.set(key, await api.read(action)); } catch { return; }
   }
 }
+
+// An app left open overnight: the first time it is used or looked at that day.
+let partyAt = 0;
+const partyLook = () => { if (Date.now() - partyAt < 20000 || document.hidden || !app.me) return; partyAt = Date.now(); checkParty(app, calm); };
+['focus', 'pointermove', 'pointerdown'].forEach((n) => window.addEventListener(n, partyLook, { passive: true }));
+document.addEventListener('visibilitychange', partyLook);
 
 // ---- Start ---------------------------------------------------------------------------------
 applyPersonalStyle();
