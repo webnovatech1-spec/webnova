@@ -1124,6 +1124,11 @@ a.fig:hover, .fig-link:hover { box-shadow: var(--depth-hover); transform: transl
 .ann-past-row .ann-icon { opacity: .6; }
 .ann-past-row .ann-text { font-weight: 500; color: var(--ink-2); }
 .ann-seen svg { opacity: .6; }
+/* 1.14: scheduled ones, waiting for their time. */
+.ann-wait-row { background: none; }
+.ann-wait-row::before { background: repeating-linear-gradient(180deg, #8b5cf6 0 5px, transparent 5px 9px); }
+.ann-goes { font-size: 13.5px; font-weight: 700; color: var(--brand); }
+@media (max-width: 640px) { .ann-wait-row .ann-actions { width: 100%; justify-content: flex-end; } }
 /* Me → Announcements (history). */
 .ann-past { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ann-past:last-child { border-bottom: 0; }
