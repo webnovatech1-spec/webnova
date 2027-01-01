@@ -143,11 +143,13 @@ function settle(requestId, kind, value) {
   return true;
 }
 
+let stuck = false; // the last run stopped until the person signs in or refreshes
 /** Send queued writes in order. Safe to call any time. */
 export function flush() {
   if (flushing) return flushing;
   flushing = (async () => {
     let busyTries = 0;
+    stuck = false;
     for (;;) {
       const q = store.get('queue', []);
       if (!q.length) break;
@@ -172,14 +174,16 @@ export function flush() {
           await sleep(1500 * busyTries);
           continue;
         }
-        if (e.code === 'AUTH_REQUIRED' || e.code === 'UPDATE_REQUIRED' || e.code === 'NOT_CONFIGURED') break;
+        if (e.code === 'AUTH_REQUIRED' || e.code === 'UPDATE_REQUIRED' || e.code === 'NOT_CONFIGURED') { stuck = true; break; }
         // Refused for good (for example, a validation error): drop it and tell the person.
         removeItem(item.requestId);
         if (!settle(item.requestId, 'reject', e)) emit('failed', { label: item.label, message: e.message });
       }
     }
   })();
-  return flushing.finally(() => { flushing = null; });
+  // Something added at the very moment this run ended (the next person of a task for several people)
+  // is sent now, not at the next 20-second retry. Not when sign-in or an update is needed first.
+  return flushing.finally(() => { flushing = null; if (!stuck && waiters.size && queueSize()) return flush(); });
 }
 
 // Retry when the connection returns, when the app comes back to the front, and every 20 seconds.

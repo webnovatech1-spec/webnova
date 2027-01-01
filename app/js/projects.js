@@ -176,7 +176,7 @@ export function quickProject(onAdded, { member = false, people = null, open: sta
   save.addEventListener('click', async () => {
     err.textContent = '';
     if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return; }
-    // The manager's new project belongs to the people ticked in the form (people() gives their ids).
+    // The manager's new project belongs to the people ticked in the form (people() gives their ids, or 'team' for everyone).
     const members = people ? people() : [];
     if (!member && !members.length) { err.textContent = 'Tick who the task is for first: the project will be theirs.'; return; }
     if (group && group.check()) { err.textContent = group.check(); return; }
@@ -265,10 +265,10 @@ export function projectList(projects, opts) {
       (s.people || []).length ? h('p', { class: 'small muted' }, 'Working on it: ' + s.people.join(', ')) : null];
   };
   return h('ul', { class: 'people-list' }, list.map((p) => h('li', { class: 'person-row' + (p.archived ? ' person-inactive' : '') },
-    h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, (p.people_names || []).length > 1 ? h('span', { class: 'pill' }, 'Group project') : null, p.demo ? h('span', { class: 'pill' }, 'Demo') : null,
+    h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, p.whole_team ? h('span', { class: 'pill' }, 'Whole team') : (p.people_names || []).length > 1 ? h('span', { class: 'pill' }, 'Group project') : null, p.demo ? h('span', { class: 'pill' }, 'Demo') : null,
         p.pending ? h('span', { class: 'pill pill-warn' }, 'Waiting for approval') : null, p.declined ? h('span', { class: 'pill pill-muted' }, 'Declined') : null),
       p.created_by_name ? h('p', { class: 'small muted' }, `Added by ${p.created_by_name}`) : null,
-      h('p', { class: 'small muted' }, p.client || 'No client'), (p.people_names || []).length ? h('p', { class: 'small muted' }, 'On it: ' + p.people_names.join(', ')) : null, overview(p)),
+      h('p', { class: 'small muted' }, p.client || 'No client'), p.whole_team ? h('p', { class: 'small muted' }, 'Everyone is on it. Each person sees only their own tasks.') : (p.people_names || []).length ? h('p', { class: 'small muted' }, 'On it: ' + p.people_names.join(', ')) : null, overview(p)),
     h('div', { class: 'person-actions' },
       h('span', { class: 'pill' + (p.type === 'client' ? ' pill-accent' : ' pill-muted') }, typeLabel(p.type)),
       p.archived ? h('span', { class: 'pill pill-muted' }, 'Archived') : null,
@@ -282,13 +282,12 @@ export function projectSheet(p, onSaved, people = []) {
   const on = new Set((p && p.members) || []);
   // 1.16: for one person (ticking another moves the tick), or a group project.
   const boxes = new Map();
-  const kind = people.length ? chips({ label: 'Who works on it?', value: on.size > 1 ? 'group' : 'one', options: [{ key: 'one', label: 'One person' }, { key: 'group', label: 'Group project' }], onChange: (v) => {
+  const kind = people.length ? chips({ label: 'Who works on it?', value: p && p.whole_team ? 'team' : on.size > 1 ? 'group' : 'one', options: [{ key: 'one', label: 'One person' }, { key: 'group', label: 'Group project' }, { key: 'team', label: 'Whole team' }], onChange: (v) => {
     if (v === 'one' && on.size > 1) { const keep = [...on][0]; on.forEach((id) => { if (id !== keep) { on.delete(id); if (boxes.get(id)) boxes.get(id).checked = false; } }); }
     tell();
   } }) : null;
   const kindHint = h('p', { class: 'field-hint' });
-  const tell = () => { kindHint.textContent = kind.get() === 'group' ? 'Tick everyone on it. They see each other\'s tasks in this project and can write to each other.' : 'Tick the person. Only they see it and get tasks in it.'; };
-  if (kind) tell();
+  const tell = () => { if (pickPeople) pickPeople.hidden = kind.get() === 'team'; kindHint.textContent = kind.get() === 'team' ? 'Everyone gets this project, and new people are added by themselves. It is not shared: each person sees only their own tasks. You see everyone\'s.' : kind.get() === 'group' ? 'Tick everyone on it. They see each other\'s tasks in this project and can write to each other.' : 'Tick the person. Only they see it and get tasks in it.'; };
   const pickPeople = people.length ? h('div', { class: 'pick-list', role: 'group', 'aria-label': 'People on this project' }, people.map((x) => {
     const box = h('input', { type: 'checkbox', checked: on.has(x.id) });
     boxes.set(x.id, box);
@@ -299,6 +298,7 @@ export function projectSheet(p, onSaved, people = []) {
     });
     return h('label', { class: 'pick' }, box, h('span', null, x.name, h('span', { class: 'small muted' }, ` ${x.role_label || ''}`)));
   })) : null;
+  if (kind) tell();
   const name = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.name : '' });
   const client = h('input', { class: 'input', type: 'text', maxlength: '80', value: p ? p.client : '' });
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: p ? p.type : 'client' });
@@ -320,12 +320,12 @@ export function projectSheet(p, onSaved, people = []) {
       label: 'Save', kind: 'primary', onClick: async () => {
         err.textContent = '';
         if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return false; }
-        if (pickPeople && !on.size && !archivedInput.checked) { err.textContent = 'Please tick who this project is for (at least one person).'; return false; }
+        if (pickPeople && kind.get() !== 'team' && !on.size && !archivedInput.checked) { err.textContent = 'Please tick who this project is for (at least one person).'; return false; }
         if (kind && kind.get() === 'group' && on.size < 2 && !archivedInput.checked) { err.textContent = 'A group project needs two or more people. Tick one more, or choose One person.'; return false; }
         try {
           const r = await api.send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
             type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim(), daily_h: daily.value.trim(),
-            ...(pickPeople ? { members: [...on] } : {}) });
+            ...(pickPeople ? { members: kind.get() === 'team' ? 'team' : [...on] } : {}) });
           onSaved(r.project);
           toast(p ? 'Project saved.' : 'Project added.');
           return true;
