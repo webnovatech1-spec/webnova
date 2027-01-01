@@ -12,7 +12,7 @@
  *
  * Events (api.events): 'online' / 'offline', 'queue' (count changed),
  * 'auth' (signed out), 'update' (new version needed), 'failed' (a queued
- * write was refused; detail has a friendly message).
+ * write was refused; detail has a friendly message and when it was done).
  */
 import { store } from './store.js';
 
@@ -59,11 +59,12 @@ async function post(action, data, requestId) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
   let res;
+  const token = store.get('token', '');
   try {
     res = await fetch(CFG.API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, token: store.get('token', ''), requestId, appVersion: CFG.APP_VERSION, data: data || {} }),
+      body: JSON.stringify({ action, token, requestId, appVersion: CFG.APP_VERSION, data: data || {} }),
       signal: ctrl.signal,
       redirect: 'follow',
       cache: 'no-store',
@@ -89,16 +90,29 @@ async function post(action, data, requestId) {
   }
   if (!body.ok) {
     const err = new ApiError(body.error?.code || 'SERVER', body.error?.message || 'Something went wrong. Please try again.');
-    if (err.code === 'AUTH_REQUIRED') emit('auth', err);
+    if (err.code === 'AUTH_REQUIRED' && token === store.get('token', '')) emit('auth', err); // not for a reply to an older sign-in
     if (err.code === 'UPDATE_REQUIRED') emit('update', err);
     throw err;
   }
   return body.data;
 }
 
+// 1.20: the last answers of this visit, in memory only (gone when the app closes; never shown to another person).
+const lastReads = new Map();
+const readKey = (action, data) => [store.get('token'), action, JSON.stringify(data || {})].join('|');
+
 /** Fetch data now. */
-export function read(action, data) {
-  return post(action, data, newRequestId());
+export async function read(action, data) {
+  const key = readKey(action, data), r = await post(action, data, newRequestId());
+  lastReads.delete(key); lastReads.set(key, JSON.stringify(r));
+  if (lastReads.size > 40) lastReads.delete(lastReads.keys().next().value);
+  return r;
+}
+
+/** What read() answered last time during this visit, or null: shown at once while fresh data loads. */
+export function lastRead(action, data) {
+  const s = lastReads.get(readKey(action, data));
+  return s ? JSON.parse(s) : null;
 }
 
 /** A write that must reach the server now (not queued). */
@@ -174,10 +188,15 @@ export function flush() {
           await sleep(1500 * busyTries);
           continue;
         }
-        if (e.code === 'AUTH_REQUIRED' || e.code === 'UPDATE_REQUIRED' || e.code === 'NOT_CONFIGURED') { stuck = true; break; }
+        if (e.code === 'AUTH_REQUIRED' || e.code === 'UPDATE_REQUIRED' || e.code === 'NOT_CONFIGURED') {
+          // It stays saved (also through signing in again); let the screen carry on.
+          stuck = true;
+          if (e.code !== 'NOT_CONFIGURED') for (const id of [...waiters.keys()]) settle(id, 'resolve', { queued: true });
+          break;
+        }
         // Refused for good (for example, a validation error): drop it and tell the person.
         removeItem(item.requestId);
-        if (!settle(item.requestId, 'reject', e)) emit('failed', { label: item.label, message: e.message });
+        if (!settle(item.requestId, 'reject', e)) emit('failed', { label: item.label, message: e.message, at: item.at });
       }
     }
   })();

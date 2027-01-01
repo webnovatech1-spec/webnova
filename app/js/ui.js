@@ -172,10 +172,13 @@ export function openSheet({ title, body, actions = [] }) {
     const b = h('button', { type: 'button', class: 'btn ' + (a.kind === 'primary' ? 'btn-primary' : a.kind === 'danger' ? 'btn-danger-ghost' : 'btn-ghost') }, a.label);
     b.addEventListener('click', async () => {
       b.disabled = true;
+      // Waiting for the server: say so, so nobody taps again or wonders.
+      const saving = a.kind === 'primary' ? setTimeout(() => { b.textContent = 'Saving…'; }, 250) : 0;
       try {
         const keep = a.onClick ? await a.onClick() : true;
         if (keep !== false) close();
       } finally {
+        clearTimeout(saving); b.textContent = a.label;
         b.disabled = false;
       }
     });

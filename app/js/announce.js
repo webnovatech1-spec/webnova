@@ -6,7 +6,10 @@
  *                       announcement (up to 3), with "Got it" (it goes away
  *                       for them, on all their devices) and "Remind me later"
  *                       (in 1 hour, in 3 hours, or tomorrow at the start of
- *                       their shift).
+ *                       their shift). 1.20: once it has been read (on screen
+ *                       for a few seconds) a normal one shrinks to one slim
+ *                       line; tap it to open it again. Important ones stay
+ *                       full until "Got it".
  *   announceHistory() — Me → Announcements: the last 10, to read again.
  * The list comes with the app's start-up data (boot) and is checked again
  * every 5 minutes while the app is open. A new one makes Nova point it out.
@@ -32,6 +35,8 @@ import { novaEvent } from './mascot.js';
 
 const KEY = 'announce';        // the live list for this person (kept for offline)
 const KNOWN = 'announceKnown'; // ids already pointed out by Nova
+const READ = 'announceRead';   // ids read on this device: shown as one slim line
+const READ_MS = 6000;
 let polling = false;
 
 /** Save a fresh list from the server and redraw every bar. */
@@ -92,12 +97,17 @@ function laterSheet(a) {
 export function announceBar() {
   const box = h('section', { class: 'announce', 'aria-label': 'Announcements' });
   const shown = new Set(); // rows slide in once, not on every redraw
+  const opened = new Set(); // slim lines opened again
+  let timer = 0;
   const draw = () => {
     if (!box.isConnected && box.dataset.drawn) { window.removeEventListener('wn:announce', draw); return; }
     box.dataset.drawn = '1';
     const list = store.get(KEY, []);
+    const read = store.get(READ, []), slim = (a) => a.level !== 'important' && read.includes(a.id) && !opened.has(a.id);
     box.hidden = !list.length;
+    list.sort((a, b) => slim(a) - slim(b)); // read ones last, each one line
     mount(box, list.map((a) => {
+      if (slim(a)) return slimRow(a, () => { opened.add(a.id); draw(); });
       const row = h('div', { class: 'ann ann-' + a.level + (shown.has(a.id) ? '' : ' ann-in'), role: a.level === 'important' ? 'alert' : 'status' },
         h('span', { class: 'ann-icon', 'aria-hidden': 'true' }, icon('megaphone', 18)),
         h('div', { class: 'ann-body' },
@@ -111,11 +121,25 @@ export function announceBar() {
       shown.add(a.id);
       return row;
     }));
+    // On screen long enough to read: from the next screen on (or now, when it is out of view) it is one line.
+    clearTimeout(timer);
+    const unread = list.filter((a) => a.level !== 'important' && !read.includes(a.id));
+    if (unread.length) timer = setTimeout(() => {
+      if (!box.isConnected || document.hidden) return;
+      store.set(READ, read.concat(unread.map((a) => a.id)).slice(-30));
+    }, READ_MS);
   };
   window.addEventListener('wn:announce', draw);
   draw();
   return box;
 }
+
+/** A read announcement: one line, tap to open it. */
+function slimRow(a, open) {
+  return h('button', { type: 'button', class: 'ann-slim', 'aria-label': `Announcement: ${a.text}. Open it.`, onclick: open },
+    icon('megaphone', 15), h('span', { class: 'cut' }, a.text), icon('chevron', 15));
+}
+
 /** Me → Announcements: the last 10 (also the closed ones). */
 export function announceHistory() {
   const list = h('div', { class: 'stack-tight' }, h('p', { class: 'muted small' }, 'Loading…'));

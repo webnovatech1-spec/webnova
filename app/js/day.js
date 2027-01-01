@@ -84,17 +84,37 @@ export function keepSteps(taskId, steps) {
   setDay({ ...d, plan: fix(d.plan), open_tasks: fix(d.open_tasks), pending: fix(d.pending) });
 }
 
-/** Can work start on this task? It needs an estimate, or "about X h a day" (1.13.4). */
+/** Does this task have an estimate, or "about X h a day" (1.13.4)? Work can start without one (1.20). */
 export function hasHours(t) { return !!t && ((t.estimate_h !== null && t.estimate_h !== undefined) || !!t.daily_h); }
 
 /** The hours a task starts with in today's plan: about X h a day, else its estimate. */
 export function planHours(t) { return t.daily_h || t.estimate_h; }
 
+/** Open tasks in the order that makes sense to do them (1.20): Top 3, urgent, overdue, high, due today; today's plan before the rest. */
+export function nextTasks(d, skipId = '') {
+  const score = (t) => (t.is_top3 ? 100 : 0) + (t.priority === 'urgent' ? 40 : 0) + (t.overdue ? 30 : 0) + (t.priority === 'high' ? 20 : 0)
+    + (t.due_date && t.due_date === d.work_date ? 10 : 0) + (t.status === 'in_progress' ? 5 : 0) + (d.resume_task_id === t.id ? 3 : 0);
+  const ok = (t) => !t.draft && ['open', 'in_progress'].includes(t.status) && t.id !== skipId;
+  const sort = (list) => (list || []).filter(ok).map((t, i) => [score(t), i, t]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[2]);
+  return { plan: sort(d.plan), others: sort(d.open_tasks) };
+}
+
+/**
+ * Nothing on the timer (1.20): { since, due }, or null while something runs or the day isn't open.
+ * due: it has been long enough to remind (the same minutes as the phone reminder), inside the shift and outside the break.
+ */
+export function idleInfo(d) {
+  const day = d && d.day;
+  if (!day || !day.checkin_at || day.checkout_at || day.leave || d.current) return null;
+  const now = api.serverNow().getTime(), t = (x) => new Date(x).getTime();
+  const since = (d.log || []).reduce((m, b) => (b.end && t(b.end) > m ? t(b.end) : m), t(day.checkin_at));
+  const min = (now - since) / 60000;
+  const inShift = d.shift ? now >= t(d.shift.start) && now < t(d.shift.end) : min < 360;
+  const br = d.break_time, inBreak = !!br && now >= t(br.from) && now < t(br.to);
+  return { since: new Date(since).toISOString(), due: min >= (d.no_timer_min || 15) && inShift && !inBreak };
+}
+
 export function startBlock(type, task, plannedMin, note, earlierAt) {
-  if (type === 'task' && !hasHours(task)) {
-    toast(`Choose an estimate for "${task.title}" first (in Plan).`);
-    return Promise.resolve({ ok: false });
-  }
   // earlierAt: "I forgot to start" — the time the person says they really started (checked by the server).
   const at = earlierAt || api.serverNow().toISOString();
   const label = type === 'task' ? `Start "${task.title}"` : `Start ${type}`;
@@ -175,11 +195,7 @@ export function stillWorking(blockId) {
  * Shown at once; the server confirms it.
  */
 export function startPair(a, b, split = 50) {
-  const missing = [a, b].find((t) => !hasHours(t));
-  if (missing) {
-    toast(`Choose an estimate for "${missing.title}" first (in Plan).`);
-    return Promise.resolve({ ok: false });
-  }
+
   const at = api.serverNow().toISOString();
   const shares = [split / 100, (100 - split) / 100];
   return act('startPair', { task_ids: [a.id, b.id], split, at }, `Work on "${a.title}" and "${b.title}" together (${split}/${100 - split})`, (d) => {
@@ -267,6 +283,13 @@ export function blockMinutes(b, now) {
 }
 
 // ---- Running timers and keeping devices in step ----------------------------------------
+
+// "No timer running" appears (and goes) by itself on Today and in the bar on the other tabs.
+let idleShown = false;
+setInterval(() => {
+  const i = idleInfo(getDay()), due = !!(i && i.due);
+  if (due !== idleShown) { idleShown = due; dayEvents.dispatchEvent(new Event('change')); }
+}, 10000);
 
 setInterval(() => {
   const now = api.serverNow();

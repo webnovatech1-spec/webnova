@@ -23,7 +23,7 @@
 import { h, chips, field, icon, openSheet, toast } from './ui.js';
 import { store } from './store.js';
 import * as api from './api.js';
-import { fmtHours, fmtDay, dateKey } from './fmt.js';
+import { fmtHours, fmtDay, fmtHHMM, dateKey } from './fmt.js';
 
 export const PROJECT_TYPES = [
   { key: 'client', label: 'Client' }, { key: 'internal', label: 'Internal' },
@@ -34,6 +34,17 @@ export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const REPEAT_OPTIONS = [{ key: 'no', label: 'No' }, { key: 'day', label: 'Every work day' }, { key: 'week', label: 'Every week' }];
 
 export const typeLabel = (k) => (PROJECT_TYPES.find((t) => t.key === k) || PROJECT_TYPES[3]).label;
+
+const hhmmOfMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const SLOT_MAX = 720;
+/** Minutes from one time to the other, over midnight when the end is earlier (0 when one is missing). */
+const slotMin = (a, b) => (a && b ? (Number(b.slice(0, 2)) * 60 + Number(b.slice(3)) - Number(a.slice(0, 2)) * 60 - Number(a.slice(3)) + 1440) % 1440 : 0);
+/** A list of times every 15 minutes, from 6:00 am round to 5:45 am. (The browser's own time box adds the current minute to its list.) */
+function quarterSelect(value, label) {
+  const all = Array.from({ length: 96 }, (_, i) => hhmmOfMin((360 + i * 15) % 1440));
+  if (value && !all.includes(value)) all.unshift(value);
+  return h('select', { class: 'input', 'aria-label': label }, h('option', { value: '' }, label), all.map((t) => h('option', { value: t, selected: t === value }, fmtHHMM(t))));
+}
 
 /**
  * whenControls({ repeat, value, onChange }) → { el: [elements], get() }
@@ -54,20 +65,30 @@ export function whenControls({ repeat = false, value = {}, onChange = null } = {
     if (onChange) onChange(v);
   } }) : null;
   dayField.hidden = !rep || rep.get() !== 'week';
-  const from = h('input', { class: 'input', type: 'time', step: '900', value: value.time_from || '', 'aria-label': 'From' });
-  const to = h('input', { class: 'input', type: 'time', step: '900', value: value.time_to || '', 'aria-label': 'To' });
-  const clear = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => { from.value = ''; to.value = ''; } }, 'Clear');
+  const from = quarterSelect(value.time_from, 'From'), to = quarterSelect(value.time_to, 'To');
+  // Picking a start fills in an end one hour later, unless a fitting end is chosen already. A slot can run past midnight (1.20).
+  const long = h('p', { class: 'field-hint slot-long', 'aria-live': 'polite' });
+  const showLong = () => { const m = slotMin(from.value, to.value); long.textContent = m > 0 && m <= SLOT_MAX ? `${fmtHours(m / 60)}${to.value < from.value ? ', ends after midnight' : ''}` : ''; };
+  from.addEventListener('change', () => {
+    const m = slotMin(from.value, to.value);
+    if (from.value && !(m > 0 && m <= SLOT_MAX)) to.value = hhmmOfMin((Number(from.value.slice(0, 2)) * 60 + Number(from.value.slice(3)) + 60) % 1440);
+    showLong();
+  });
+  to.addEventListener('change', showLong);
+  showLong();
+  const clear = h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => { from.value = ''; to.value = ''; showLong(); } }, 'Clear');
   const slot = field('Time slot (optional)', h('div', { class: 'slot-row' }, from, h('span', { class: 'muted' }, 'to'), to, clear),
     'For example 2:00 pm to 4:00 pm. It shows in their plan, and sets the estimate if you don\'t choose one.');
   return {
-    el: [rep ? rep.el : null, dayField, slot],
+    el: [rep ? rep.el : null, dayField, slot, long],
     get() {
       const every = rep ? rep.get() : 'no';
       const picked = dayPick.get() || [];
       const out = { every, days: WEEKDAYS.filter((d) => picked.includes(d)), time_from: from.value, time_to: to.value, error: '' };
       if (every === 'week' && !out.days.length) out.error = 'Please tap at least one day of the week.';
       else if ((out.time_from && !out.time_to) || (!out.time_from && out.time_to)) out.error = 'Please fill in both times of the slot, or clear it.';
-      else if (out.time_from && out.time_to <= out.time_from) out.error = 'The time slot must end after it starts.';
+      else if (out.time_from && !slotMin(out.time_from, out.time_to)) out.error = 'The time slot must end after it starts.';
+      else if (out.time_from && slotMin(out.time_from, out.time_to) > SLOT_MAX) out.error = 'A time slot can be up to 12 hours long. Please check the times.';
       else if (out.time_from && (Number(out.time_from.slice(3)) % 15 || Number(out.time_to.slice(3)) % 15)) out.error = 'Please use times on the quarter hour (for example 2:00, 2:15, 2:30).';
       return out;
     }
@@ -343,14 +364,15 @@ const EST_PRESETS = [0.5, 1, 2, 4, 8];
  * The estimate chips (0.5 h to 8 h) plus "Other", which shows a box for any
  * amount in quarter hours (0.25 to 40). get(): the hours, or null when none
  * is chosen (or the typed amount isn't valid yet; check() says why).
+ * notSure (1.20): adds "Not sure yet" (unsure() tells); 'on' starts on it. The task then stays out of estimate accuracy.
  */
-export function estimatePicker({ label = 'Estimate', value = null } = {}) {
+export function estimatePicker({ label = 'Estimate', value = null, notSure = false } = {}) {
   const custom = value !== null && value !== undefined && value !== '' && !EST_PRESETS.includes(Number(value));
   const box = h('input', { class: 'input input-num', type: 'number', min: '0.25', max: '40', step: '0.25', inputmode: 'decimal',
     'aria-label': 'Estimate in hours', placeholder: 'Hours', value: custom ? String(value) : '' });
   const other = h('div', { class: 'row-inline', hidden: !custom }, box, h('span', { class: 'small muted' }, 'hours (quarter hours, up to 40)'));
-  const pick = chips({ label, value: custom ? 'other' : (value === '' ? null : value),
-    options: [...EST_PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), { key: 'other', label: 'Other' }],
+  const pick = chips({ label, value: custom ? 'other' : notSure === 'on' ? 'unsure' : (value === '' ? null : value),
+    options: [...EST_PRESETS.map((v) => ({ key: v, label: fmtHours(v) })), { key: 'other', label: 'Other' }, ...(notSure ? [{ key: 'unsure', label: 'Not sure yet' }] : [])],
     onChange: (v) => { other.hidden = v !== 'other'; if (v === 'other') box.focus(); } });
   const typed = () => {
     const n = Number(box.value);
@@ -358,7 +380,8 @@ export function estimatePicker({ label = 'Estimate', value = null } = {}) {
   };
   return {
     el: h('div', null, pick.el, other),
-    get: () => (pick.get() === 'other' ? typed() : pick.get()),
+    get: () => (pick.get() === 'other' ? typed() : pick.get() === 'unsure' ? null : pick.get()),
+    unsure: () => pick.get() === 'unsure',
     /** A message when "Other" is chosen but the amount isn't valid; '' otherwise. */
     check: () => (pick.get() === 'other' && typed() === null ? 'Type the estimate in hours: quarter hours from 0.25 to 40 (for example 1.5 or 12).' : '')
   };
@@ -377,9 +400,9 @@ const DAILY_PRESETS = [0.5, 1, 2, 3, 4];
  *    and all the time spent on it adds up.
  * get() → { estimate_h, daily_h } ('' for the one not used, or when nothing is chosen).
  */
-export function hoursPicker({ estimate = null, daily = null, optional = false } = {}) {
+export function hoursPicker({ estimate = null, daily = null, optional = false, notSure = false } = {}) {
   const isDaily = daily !== null && daily !== undefined && daily !== '';
-  const total = estimatePicker({ label: optional ? 'Estimate (optional)' : 'Estimate', value: isDaily ? null : estimate });
+  const total = estimatePicker({ label: optional ? 'Estimate (optional)' : 'Estimate', value: isDaily ? null : estimate, notSure });
   const custom = isDaily && !DAILY_PRESETS.includes(Number(daily));
   const box = h('input', { class: 'input input-num', type: 'number', min: '0.25', max: '12', step: '0.25', inputmode: 'decimal',
     'aria-label': 'Hours a day', placeholder: 'Hours', value: custom ? String(daily) : '' });
@@ -401,6 +424,7 @@ export function hoursPicker({ estimate = null, daily = null, optional = false } 
       if (mode.get() === 'daily') { const v = dailyValue(); return { estimate_h: '', daily_h: v === null ? '' : v }; }
       const v = total.get(); return { estimate_h: v === null ? '' : v, daily_h: '' };
     },
+    unsure: () => mode.get() === 'total' && total.unsure(),
     /** A message when the chosen amount isn't valid yet; '' otherwise. */
     check() {
       if (mode.get() === 'daily') return perDay.get() === 'other' && typed() === null ? 'Type the hours a day: quarter hours from 0.25 to 12 (for example 1.5).' : '';
@@ -440,28 +464,38 @@ export function stepsButton(task, { onSaved, offerAdd = false } = {}) {
 
 /**
  * The checklist of one task: tick a step, add one (Enter or Add), or remove one.
- * Each change is saved at once (it needs a connection); onSaved(steps) is told
+ * Each change is saved at once (offline: as soon as possible); onSaved(steps) is told
  * the saved list. No approval: steps are how the work goes, not what it is.
  */
 export function stepsEditor(task, { onSaved } = {}) {
   let steps = (task.steps || []).map((s) => ({ ...s }));
+  let saved = steps;   // the list as the server last had it
   let saving = false;
   const head = h('p', { class: 'small muted' });
   const list = h('ul', { class: 'steps' });
   const input = h('input', { class: 'input', type: 'text', maxlength: '80', 'aria-label': 'New step', placeholder: 'Add a step, for example "Set up SSL"' });
   const addBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-small' }, icon('plus', 16), 'Add');
 
+  // 1.18: every change shows at once and none is lost: changes made while one is being saved
+  // go together in the next save. Offline, the list is kept on this device and sent later.
   const save = async (next) => {
+    steps = next; task.steps = next; draw();
     if (saving) return;
     saving = true;
-    const before = steps;
-    steps = next; draw(); // show it at once
-    try {
-      const r = await api.send('taskSteps', { task_id: task.id, steps: next });
-      steps = r.steps; task.steps = r.steps;
-      if (onSaved) onSaved(r.steps);
-    } catch (e) { steps = before; toast(e.message, 'error'); }
-    saving = false; draw();
+    for (;;) {
+      const sending = steps;
+      try {
+        const r = await api.enqueue('taskSteps', { task_id: task.id, steps: sending }, `Steps of "${task.title}"`);
+        saved = r.queued ? sending : r.steps;
+      } catch (e) {
+        toast(`Steps not saved: ${e.message}`, 'error');
+        if (steps === sending) { steps = saved; break; }
+        continue; // something newer is waiting: try that
+      }
+      if (steps === sending) { steps = saved; break; }
+    }
+    saving = false; task.steps = steps; draw();
+    if (onSaved) onSaved(steps);
   };
 
   function draw() {

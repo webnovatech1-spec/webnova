@@ -18,7 +18,8 @@ import { startCounts, refreshCounts } from './counts.js';
 import { loadDay, runNotifyAction } from './day.js';
 import { store } from './store.js';
 import { checkParty } from './party.js';
-import { h, mount, icon, toast, confirmDialog, brandLogo } from './ui.js';
+import { h, mount, icon, toast, confirmDialog, openSheet, brandLogo } from './ui.js';
+import { fmtDay, fmtTime, dateKey } from './fmt.js';
 import { renderSignIn } from './views/signin.js';
 import { renderSetup } from './views/setup.js';
 import { renderWaiting } from './views/waiting.js';
@@ -48,6 +49,9 @@ const app = {
     app.options = options;
     store.set('options', options);
     app.setMe(me);
+    store.giveBack(me.id); // 1.18: unsent changes from before (session ended, or signed out)
+    updateOfflineBanner(); showNotSaved();
+    api.flush();
     const next = store.get('afterSignIn');
     store.del('afterSignIn');
     app.go(next || '#/');
@@ -56,8 +60,8 @@ const app = {
     const waiting = api.queueSize();
     if (waiting) {
       const ok = await confirmDialog('Sign out with unsent changes?',
-        `${waiting} change${waiting === 1 ? ' is' : 's are'} still waiting to be sent. If you sign out now, ${waiting === 1 ? 'it' : 'they'} will be lost.`,
-        'Sign out anyway', true);
+        `${waiting} change${waiting === 1 ? ' is' : 's are'} still waiting to be sent. ${waiting === 1 ? 'It stays' : 'They stay'} on this device and will be sent when you sign in here again.`,
+        'Sign out');
       if (!ok) return;
     }
     try { await api.send('signOut', {}); } catch { /* signing out locally is enough if offline */ }
@@ -66,11 +70,13 @@ const app = {
 };
 
 function localSignOut() {
+  store.hold(app.me && app.me.id);
   store.clearAccount();
   app.me = null;
   app.options = null;
   applyPersonalStyle();
   location.hash = '#/signin';
+  updateOfflineBanner(); showNotSaved();
   render();
 }
 
@@ -156,17 +162,25 @@ async function refreshBoot() {
 }
 
 // ---- Banners: offline and update ------------------------------------------------
-const banners = { offline: null, update: null };
+const banners = { offline: null, update: null, failed: null, full: null };
 
 function showBanners() {
   const root = document.getElementById('banners');
   const items = [];
   if (banners.update) items.push(banners.update);
+  if (banners.full) items.push(banners.full);
+  if (banners.failed) items.push(banners.failed);
   if (banners.offline) items.push(banners.offline);
   mount(root, items);
 }
 
 function updateOfflineBanner() {
+  const held = store.get('token') ? 0 : store.heldCount();
+  if (held) {
+    banners.offline = h('div', { class: 'banner banner-offline', role: 'status' }, icon('clock', 18),
+      h('span', null, `${held} unsent change${held === 1 ? ' is' : 's are'} kept on this device. Sign in with the same email to send ${held === 1 ? 'it' : 'them'}.`));
+    showBanners(); return;
+  }
   const n = api.queueSize();
   if (api.isOnline() && !n) { banners.offline = null; showBanners(); return; }
   const text = !api.isOnline()
@@ -175,6 +189,29 @@ function updateOfflineBanner() {
   banners.offline = h('div', { class: 'banner banner-offline', role: 'status' }, icon(api.isOnline() ? 'refresh' : 'offline', 18), h('span', null, text));
   showBanners();
 }
+
+/** 1.18: changes the server refused after the screen had moved on. They stay listed until dismissed. */
+function showNotSaved() {
+  const list = store.get('token') ? store.get('notSaved', []) || [] : [];
+  if (!list.length) { banners.failed = null; showBanners(); return; }
+  const last = list[list.length - 1];
+  const more = list.length > 1 ? h('button', { type: 'button', class: 'btn btn-small btn-light', onclick: () => openSheet({
+    title: 'Not saved', body: [h('p', { class: 'small muted' }, 'These changes could not be saved. Please do them again if you still need them.'),
+      h('ul', { class: 'plain-list' }, list.map((f) => h('li', null, h('strong', null, f.label), f.at ? ` (${fmtDay(dateKey(new Date(f.at)))}, ${fmtTime(new Date(f.at).toISOString())})` : '', `: ${f.message}`)))],
+    actions: [{ label: 'Close' }] }) }, `See all ${list.length}`) : null;
+  banners.failed = h('div', { class: 'banner banner-failed', role: 'alert' }, icon('alert', 18),
+    h('span', null, h('strong', null, `Not saved: ${last.label}. `), last.message), more,
+    h('button', { type: 'button', class: 'btn btn-small btn-light', onclick: () => { store.del('notSaved'); showNotSaved(); } }, 'Dismiss'));
+  showBanners();
+}
+
+/** This device has no space left: changes last only while the app is open. */
+function showFull() {
+  banners.full = store.full() ? h('div', { class: 'banner banner-failed', role: 'alert' }, icon('alert', 18),
+    h('span', null, 'This device has no space left to keep your changes. Keep Web Nova open until they are sent, and free some space.')) : null;
+  showBanners();
+}
+window.addEventListener('wn-storage', showFull);
 
 let swReg = null;
 function showUpdateBanner() {
@@ -221,16 +258,22 @@ api.events.addEventListener('queue', updateOfflineBanner);
 api.events.addEventListener('auth', () => {
   if (!store.get('token')) return;
   toast('Your session has ended. Please sign in again.', 'error');
+  store.hold((app.me || store.get('me') || {}).id); // 1.18: unsent work is never deleted
   store.clearAccount();
   app.me = null;
   location.hash = '#/signin';
+  updateOfflineBanner(); showNotSaved();
   render();
 });
 api.events.addEventListener('update', () => {
   if (swReg) swReg.update().catch(() => {});
   showUpdateBanner();
 });
-api.events.addEventListener('failed', (e) => toast(`Couldn't save "${e.detail.label}": ${e.detail.message}`, 'error'));
+api.events.addEventListener('failed', (e) => {
+  store.set('notSaved', (store.get('notSaved', []) || []).concat({ label: e.detail.label, message: e.detail.message, at: e.detail.at }).slice(-20));
+  showNotSaved();
+  if (onMemberToday()) loadDay(); // show what is really saved
+});
 
 // ---- 1.13.1: keeping screens in step ---------------------------------------------------------
 // Back in the app after a minute or more away: send waiting changes, then redraw the screen
@@ -317,6 +360,7 @@ applyPersonalStyle();
 registerServiceWorker();
 window.addEventListener('hashchange', render);
 updateOfflineBanner();
+showNotSaved();
 render();
 startCounts(app);
 refreshBoot();

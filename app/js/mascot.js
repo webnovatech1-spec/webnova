@@ -733,7 +733,38 @@ export function cornerBuddy(app, withFab, tab) {
   window.addEventListener('pointermove', onMove, { passive: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) go(); });
   go();
+  keepClear(box);
   return box;
+}
+
+/**
+ * Nova never covers something you can tap (1.20): while a button, link or box
+ * of the page is behind it, it steps aside to the edge of the screen and lets
+ * taps through; it comes back when the place is free.
+ */
+function keepClear(box) {
+  let wait = 0;
+  const check = () => {
+    wait = 0;
+    if (!box.isConnected) return;
+    if (box.classList.contains('nova-dropping')) { later(); return; }
+    // Where Nova stands when it is not stepping aside.
+    const tucked = box.classList.contains('nova-aside');
+    const w = box.offsetWidth, hgt = box.offsetHeight, cs = getComputedStyle(box);
+    const right = window.innerWidth - (parseFloat(cs.right) || 0), bottom = window.innerHeight - (parseFloat(cs.bottom) || 0);
+    let hit = false;
+    for (const fx of [0.05, 0.5, 0.95]) for (const fy of [0.05, 0.35, 0.65, 0.95]) {
+      if (hit) break;
+      hit = document.elementsFromPoint(right - w * fx, bottom - hgt * fy).some((e) => !box.contains(e) && !!e.closest('.main') && !!e.closest('button, a, input, select, textarea, summary, label'));
+    }
+    if (hit !== tucked) box.classList.toggle('nova-aside', hit);
+  };
+  const later = () => { if (!wait) wait = setTimeout(check, 180); };
+  const stop = () => { if (!box.isConnected) { clearInterval(slow); window.removeEventListener('scroll', later); window.removeEventListener('resize', later); } };
+  window.addEventListener('scroll', later, { passive: true });
+  window.addEventListener('resize', later);
+  const slow = setInterval(() => { stop(); if (!document.hidden) check(); }, 1500); // the page below may have changed
+  later();
 }
 
 /** On/off for Nova on this device (Me → Appearance; Settings → Account for the manager). */
