@@ -8,7 +8,8 @@
  *    reply for 2 hours goes to the top marked Waiting), burnout signals,
  *    overloaded people, people not checked in 30 minutes after their shift
  *    started (with Nudge), stuck tasks, and the email quota warning. Every
- *    item has "Seen". "All clear" in large type when nothing needs you.
+ *    item has "Seen" (someone still not checked in comes back after an hour).
+ *    "All clear" in large type only when nothing at all is waiting.
  *  - Patterns: up to 3 optional AI observations (labelled, dismissable).
  *  - New ideas (Adopt / Not now) and what people learned (Send kudos).
  *  - Tasks done per day, this week next to last week, with a table view.
@@ -28,6 +29,7 @@ import { store } from '../store.js';
 import { h, mount, card, empty, toast, icon, openSheet, field } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { announceButton } from '../announce.js';
+import { approvalsCard } from './approvals.js';
 import { fmtDay, fmtTime, fmtHours, dateKey } from '../fmt.js';
 
 const KEY = 'cache:mgrBoard';
@@ -35,7 +37,9 @@ const KEY = 'cache:mgrBoard';
 export const GRID = {
   late: { label: 'Not checked in', cls: 'grid-late' },
   checkout_missing: { label: 'Check-out missing', cls: 'grid-warn' },
+  no_timer: { label: 'Checked in, no timer', cls: 'grid-idle' },
   checked_in: { label: 'Checked in', cls: 'grid-in' },
+  setup: { label: 'Setup not finished', cls: 'grid-idle' },
   not_due: { label: 'Not due yet', cls: '' },
   checked_out: { label: 'Checked out', cls: 'grid-done' },
   leave: { label: 'On leave', cls: '' },
@@ -49,9 +53,17 @@ export function renderMorning(container, app, onCounts) {
   const refresh = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => load(true), 'aria-label': 'Refresh', title: 'Refresh' }, icon('refresh', 18), h('span', { class: 'hide-phone' }, 'Refresh'));
   mount(container, pageHeader('Morning board', fmtDay(dateKey(api.serverNow())), announceButton(), refresh), body);
 
+  // 1.18: replies being typed (blocker id → text). The board refreshes by itself; they stay, with the cursor in place.
+  const replies = new Map();
   const draw = () => {
+    const a = document.activeElement, at = a && a.dataset && a.dataset.reply && body.contains(a) ? [a.dataset.reply, a.selectionStart, a.selectionEnd] : null;
+    drawAll();
+    const again = at && [...body.querySelectorAll('[data-reply]')].find((el) => el.dataset.reply === at[0]);
+    if (again) { again.focus({ preventScroll: true }); again.setSelectionRange(at[1], at[2]); }
+  };
+  const drawAll = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
-    mount(body, figures(data.figures), weekCard(data.week_summary), needsCard(), patternsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
+    mount(body, figures(data.figures), weekCard(data.week_summary), requestsCard(), needsCard(), patternsCard(), ideasCard(), learnedCard(), chartCard(data.per_day, data.today), gridCard(data.grid));
   };
 
   async function load(manual) {
@@ -98,16 +110,31 @@ export function renderMorning(container, app, onCounts) {
     const hrs = (n) => fmtHours(Number(n) || 0);
     // 1.13.3: always one row of the five things looked at most, each opening what it counts.
     // Blocked and overloaded share one "Needs you" tile. New ideas and "done this week" are in their own cards below.
-    const needs = (f.blocked || 0) + (f.overloaded || 0);
-    const needsSub = needs ? [f.blocked ? `${f.blocked} blocked` : '', f.overloaded ? `${f.overloaded} overloaded` : ''].filter(Boolean).join(' · ') : 'All clear';
-    const reviews = data.review_count || 0;
+    // 1.18: it counts everything that waits, and says "All clear" only when nothing does.
+    const reviews = data.review_count || 0, n = data.needs, late = lateCount();
+    const other = n.burnout.length + n.stuck.length + n.quota.length + (n.overrun || []).length + (n.idle || []).length + (n.slots || []).length + data.ideas.length;
+    const list = [[f.blocked, 'blocked'], [late, 'not checked in'], [data.approvals, 'to approve'], [data.pending, data.pending === 1 ? 'sign-up' : 'sign-ups'], [f.overloaded, 'overloaded'], [other, 'other']].filter(([c]) => c);
+    const needs = list.reduce((s, [c]) => s + c, 0);
+    const needsSub = needs ? list.slice(0, 2).map(([c, w]) => `${c} ${w}`).join(' · ') + (list.length > 2 ? ' …' : '') : reviews ? 'only reviews waiting' : 'All clear';
     return h('div', { class: 'figs figs-board' },
       tile('Checked in', `${f.checked_in} of ${f.due_now}`, later || null, f.checked_in < f.due_now, jump('board-grid')),
-      tile('Needs you', String(needs), needsSub, needs > 0, jump('board-needs')),
+      tile('Needs you', String(needs), needsSub, needs > 0, jump(data.approvals && data.approval_list ? 'board-approvals' : 'board-needs')),
       tile('Overdue tasks', String(f.overdue || 0), f.overdue ? 'open the list' : 'none overdue', f.overdue > 0, '#/projects/overdue'),
       tile('To review', String(reviews), reviews ? 'finished tasks' : 'nothing waiting', false, '#/review'),
       tile('Hours today', hrs(f.hours_today), `client: ${hrs(f.client_hours_week)} this week`, false, jump('board-grid')));
   }
+
+  /** 1.20: requests are approved or declined right here (the same list as in Review). */
+  function requestsCard() {
+    if (!data.approval_list || !data.approvals) return null;
+    return withId('board-approvals', approvalsCard({ board: true, data: data.approval_list, onLeft: (left, list) => {
+      data.approvals = left; data.approval_list = list; store.set(KEY, data);
+      if (onCounts) onCounts(data.review_count, left);
+      if (left === 0 && !document.querySelector('#overlay-root .backdrop')) draw(); else { const t = body.querySelector('.figs-board'); if (t) t.replaceWith(figures(data.figures)); }
+    } }));
+  }
+
+  const lateCount = () => data.grid.filter((g) => g.status === 'late').length;
 
   // ---- Last week in brief (Mondays) ----
   function weekCard(w) {
@@ -132,7 +159,18 @@ export function renderMorning(container, app, onCounts) {
   function needsCard() {
     const allClear = () => h('section', { class: 'card all-clear', id: 'board-needs' }, h('p', { class: 'all-clear-big' }, icon('check', 40), 'All clear'),
       h('p', { class: 'muted' }, 'Nothing needs you right now.'));
-    if (data.all_clear && !data.pending && !data.approvals) return allClear();
+    /** Nothing new, but something still waits (also things marked Seen): say what, never "All clear". */
+    const stillWaiting = () => {
+      const f = data.figures, late = lateCount(), r = data.review_count || 0;
+      const one = (c, s, p) => (c ? `${c} ${c === 1 ? s : p}` : '');
+      const parts = [one(data.approvals, 'request to approve, above', 'requests to approve, above'), one(f.blocked, 'person is still blocked', 'blockers are still open'), one(late, 'person hasn\'t checked in', 'people haven\'t checked in'),
+        one(f.overloaded, 'person has too much work today', 'people have too much work today'), one(r, 'finished task to review', 'finished tasks to review'), one(data.ideas.length, 'new idea below', 'new ideas below')].filter(Boolean);
+      if (!parts.length) return allClear();
+      const c = card('Nothing new needs you', h('p', { class: 'muted' }, 'Still waiting: ' + parts.join(', ') + '.'),
+        r ? h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-ghost btn-small', href: '#/review' }, 'Open Review')) : null);
+      c.id = 'board-needs';
+      return c;
+    };
     const n = data.needs;
     const seenBtn = (list, item, payload) => h('button', { type: 'button', class: 'btn btn-ghost btn-small',
       onclick: () => act('mgrSeen', payload, 'Mark as seen', () => drop(list, item)) }, 'Seen');
@@ -140,7 +178,7 @@ export function renderMorning(container, app, onCounts) {
     const rows = [];
 
     // New projects, tasks and hours change requests waiting for approval (Review tab).
-    if (data.approvals) {
+    if (data.approvals && !data.approval_list) { // (a saved copy from before 1.20)
       rows.push(h('li', { class: 'need' },
         h('div', { class: 'need-head' }, icon('review', 18), h('p', null, `${data.approvals} ${data.approvals === 1 ? 'request is' : 'requests are'} waiting for your approval`)),
         h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-primary btn-small', href: '#/review' }, 'Review them'))));
@@ -154,11 +192,13 @@ export function renderMorning(container, app, onCounts) {
     }
 
     n.blockers.forEach((b) => {
-      const reply = h('textarea', { class: 'input', rows: '2', maxlength: '500', 'aria-label': `Reply to ${b.name}` });
+      const reply = h('textarea', { class: 'input', rows: '2', maxlength: '500', 'aria-label': `Reply to ${b.name}`, 'data-reply': b.id, oninput: (e) => replies.set(b.id, e.target.value) });
+      reply.value = replies.get(b.id) || '';
       const send = (resolve) => {
         const text = reply.value.trim();
         if (!text) { toast('Please write a short reply first.', 'error'); reply.focus(); return; }
         act('mgrBlockerReply', { blocker_id: b.id, text, resolve }, resolve ? 'Reply and resolve' : 'Reply', () => {
+          replies.delete(b.id);
           if (resolve) { drop(n.blockers, b); data.figures.blocked = Math.max(0, data.figures.blocked - 1); }
           else { b.replied = true; b.waiting = false; }
           toast(resolve ? 'Reply sent and blocker resolved.' : 'Reply sent.');
@@ -279,7 +319,16 @@ export function renderMorning(container, app, onCounts) {
         h('div', { class: 'row-actions' }, seenBtn(n.idle, o, { type: 'idle', user_id: o.user_id, ref_id: o.block_id, work_date: o.work_date }))));
     });
 
-    if (!rows.length) return allClear();
+    // 1.20: set times that no longer fit someone's hours (after a shift change): shown every day until they are moved.
+    (n.slots || []).forEach((o) => {
+      rows.push(h('li', { class: 'need' },
+        h('div', { class: 'need-head' }, icon('clock', 18), h('p', null, personLink(o.user_id, o.name), ` has ${o.items.length === 1 ? 'a set time' : `${o.items.length} set times`} outside their hours`)),
+        h('ul', { class: 'plain-list need-detail' }, o.items.slice(0, 4).map((c) => h('li', null, `${c.title}: ${c.why}`))),
+        h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-ghost btn-small', href: `#/team/${encodeURIComponent(o.user_id)}` }, 'Open and move them'),
+          seenBtn(n.slots, o, { type: 'slots', user_id: o.user_id, ref_id: '', work_date: data.today }))));
+    });
+
+    if (!rows.length) return stillWaiting();
     const c = card('Needs you now', h('ul', { class: 'needs' }, rows));
     c.id = 'board-needs';
     return c;
@@ -394,10 +443,14 @@ function gridCard(grid) {
     const s = GRID[g.status] || { label: g.status, cls: '' };
     let sub = s.label;
     if (g.status === 'checked_in' || g.status === 'checked_out') sub += g.checkin_at ? `, ${fmtTime(g.checkin_at)}${g.checked_in_late ? ' (late)' : ''}` : '';
+    if (g.status === 'no_timer') sub = g.now_since ? `No timer since ${fmtTime(g.now_since)}` : s.label;
     if (g.status === 'not_due' && g.shift_start) sub += `, starts ${fmtTime(g.shift_start)}`;
+    const working = g.status === 'checked_in' && g.now;
     const plan = g.plan_total ? `${g.plan_done} of ${g.plan_total} done` : '';
     return h('li', null, h('a', { class: 'grid-tile ' + s.cls, href: `#/team/${encodeURIComponent(g.id)}` },
       h('span', { class: 'grid-name' }, g.name), h('span', { class: 'grid-status' }, sub),
-      g.now || plan ? h('span', { class: 'grid-now' }, [g.now, plan].filter(Boolean).join(' · ')) : null));
+      // 1.20: who is working on which task, since when.
+      working ? h('span', { class: 'grid-task' }, h('strong', null, g.now), h('span', null, [g.now_project, g.now_since ? `since ${fmtTime(g.now_since)}` : ''].filter(Boolean).join(' · '))) : null,
+      plan ? h('span', { class: 'grid-now' }, plan) : null));
   }))));
 }

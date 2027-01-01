@@ -49,11 +49,13 @@ function reportPage(body, who, setTitle) {
   let asked = 0;
   const load = async (month) => {
     const mine = ++asked;
+    const show = (r) => { setTitle(r.person, 'Monthly report'); mount(body, reportCards(r, (m) => { body.classList.add('is-loading'); load(m); })); };
+    const before = api.lastRead('monthReport', { ...who, month });
+    if (before) show(before);
     try {
       const r = await api.read('monthReport', { ...who, month });
       if (mine !== asked) return; // another month was chosen meanwhile
-      setTitle(r.person, 'Monthly report');
-      mount(body, reportCards(r, (m) => { body.classList.add('is-loading'); load(m); }));
+      show(r);
     } catch (e) {
       if (mine === asked) mount(body, card(null, empty('Couldn\'t load the report', e.message)));
     }
@@ -88,7 +90,7 @@ function reportCards(r, onMonth) {
     h('div', { class: 'figs' },
       tile('Tasks finished', String(r.tasks_done), versus(r.tasks_done, b && b.tasks_done)),
       tile('Hours worked', fmtHours(r.hours), versus(r.hours, b && b.hours, ' h')),
-      tile('Days worked', String(r.days_worked), r.work_days ? `${plural(r.work_days, 'working day')}${r.current ? ' so far' : ''}` : ''),
+      tile('Days worked', String(r.days_worked), r.work_days ? `${plural(r.work_days, 'working day')}${r.current ? ' so far' : ''}` : '', r.extra_days ? `Includes ${plural(r.extra_days, 'extra day')}` : ''),
       tile('On time', pct(r.on_time), r.with_due ? `Of ${plural(r.with_due, 'task')} with a due date` : 'No tasks with a due date', versus(r.on_time, b && b.on_time, '%')),
       tile('Approved first time', pct(r.first_time), r.reviewed ? `Of ${plural(r.reviewed, 'reviewed task')}` : 'No reviewed tasks', versus(r.first_time, b && b.first_time, '%')),
       tile('Average score', r.score === null ? '—' : String(r.score), r.weeks.length ? `Of ${plural(r.weeks.length, 'final week')}` : 'No final week yet', versus(r.score, b && b.score))),
@@ -134,12 +136,17 @@ function historyPage(body, who, setTitle) {
 
   const load = async (offset = 0) => {
     const mine = ++asked;
-    try {
-      const r = await api.read('workHistory', { ...who, ...f, offset });
-      if (mine !== asked) return;
+    const show = (r) => {
       tasks = offset ? [...tasks, ...r.tasks] : r.tasks; total = r.total;
       if (!pick.options.length) first(r);
       drawList();
+    };
+    const before = offset ? null : api.lastRead('workHistory', { ...who, ...f, offset });
+    if (before) show(before);
+    try {
+      const r = await api.read('workHistory', { ...who, ...f, offset });
+      if (mine !== asked) return;
+      show(r);
     } catch (e) {
       if (mine !== asked) return;
       if (!pick.options.length) mount(body, card(null, empty('Couldn\'t load the work history', e.message)));
@@ -185,7 +192,7 @@ export function monthTable(body) {
           h('tbody', null, r.people.map((p) => h('tr', null,
             h('th', { scope: 'row', class: 'team-name' }, h('a', { href: `#/team/${encodeURIComponent(p.id)}/report` }, p.name), h('span', { class: 'small muted' }, p.role_label)),
             cell('Tasks finished', String(p.tasks_done)), cell('On time', pct(p.on_time)), cell('Approved first time', pct(p.first_time)), cell('Hours', fmtHours(p.hours)),
-            cell('Days worked', `${p.days_worked} of ${p.work_days}`), cell('Leave', plural(p.leave, 'day')), cell('Average score', p.score === null ? '—' : String(p.score))))))))
+            cell('Days worked', `${p.days_worked - (p.extra_days || 0)} of ${p.work_days}${p.extra_days ? ` + ${p.extra_days} extra` : ''}`), cell('Leave', plural(p.leave, 'day')), cell('Average score', p.score === null ? '—' : String(p.score))))))))
           : card(null, empty('No active team members yet', 'Approve sign-ups in Manage people.')),
         h('p', { class: 'small muted' }, 'Open a name for their full report. The average score uses final weeks that started in this month.'));
     } catch (e) {

@@ -11,6 +11,9 @@
  *    client issue on an approved task up to 14 days after approval.
  *  - Tasks not reviewed within 48 hours (Settings) are approved
  *    automatically; they show as "Auto-approved".
+ *  - 1.20: a large task finished in a small part of its estimate is marked;
+ *    it is never approved automatically. A reviewed task leaves the list at
+ *    once (it comes back if the server refuses).
  * Shows the last-known queue at once, then refreshes.
  */
 import * as api from '../api.js';
@@ -31,7 +34,7 @@ export function renderReview(container, app, onCounts) {
   let fresh = false; // the saved copy may be old, so it doesn't change the badge
   const body = h('div', { class: 'stack' });
   // New projects and tasks from the team wait for approval at the top (approvals.js).
-  mount(container, pageHeader('Review queue', 'One tap per task. Anything not reviewed within 48 hours is approved automatically.'), approvalsCard(), body);
+  mount(container, pageHeader('Review queue', 'One tap per task. Anything not reviewed within 48 hours is approved automatically, except tasks done much faster than estimated.'), approvalsCard(), body);
 
   const draw = () => {
     if (!data) { mount(body, card(null, h('p', { class: 'muted' }, 'Loading…'))); return; }
@@ -66,7 +69,9 @@ export function renderReview(container, app, onCounts) {
     // Much longer than estimated (twice or more, and at least an hour over): worth a look.
     const long = t.estimate_h && t.actual_h >= t.estimate_h * 2 && t.actual_h - t.estimate_h >= 1;
     return h('p', { class: 'task-meta' }, bits.filter(Boolean).join(' · '),
-      long ? h('span', { class: 'pill pill-warn' }, `Took ${Math.round(t.actual_h / t.estimate_h * 10) / 10}× the estimate`) : null);
+      long ? h('span', { class: 'pill pill-warn' }, `Took ${Math.round(t.actual_h / t.estimate_h * 10) / 10}× the estimate`) : null,
+      // A large task done in minutes: nothing is cut from the marks, but it waits for a look.
+      t.fast ? h('span', { class: 'pill pill-warn', title: 'Have a quick look at the work before approving. This one is never approved automatically.' }, 'Much faster than estimated: please check') : null);
   }
 
   function reviewItem(t, done) {
@@ -95,17 +100,19 @@ export function renderReview(container, app, onCounts) {
     const addComment = h('button', { type: 'button', class: 'btn-link small', onclick: () => { comment.hidden = false; addComment.remove(); comment.focus(); } }, 'Add a comment');
     const send = async (result, btn) => {
       btn.disabled = true;
+      const before = { queue: data.queue, recent: data.recent };
+      data.queue = data.queue.filter((x) => x.id !== t.id);
+      data.recent = data.recent.filter((x) => x.id !== t.id);
+      draw();
       try {
         const r = await api.enqueue('mgrReview', { task_id: t.id, result, impact: impact.get() || '', comment: comment.value.trim() }, `Review "${t.title}"`);
         if (r.queued) toast('Saved on this device. It will be sent when you\'re back online.');
         else toast(result === 'revisions' ? 'Sent back. It\'s in their plan again.' : `${RESULT[result]}.`);
-        data.queue = data.queue.filter((x) => x.id !== t.id);
-        data.recent = data.recent.filter((x) => x.id !== t.id);
         if (!r.queued && r.task && r.task.review_status !== 'revisions') data.recent.unshift(r.task);
         store.set(KEY, data);
         draw();
       } catch (e) {
-        btn.disabled = false;
+        data.queue = before.queue; data.recent = before.recent; draw();
         toast(e.message, 'error');
       }
     };

@@ -48,7 +48,7 @@ function rankCard(d) {
   return card(null,
     h('p', { class: 'eyebrow' }, `Your rank · ${which(d).toLowerCase()}`),
     r ? h('p', { class: 'score-big' }, `#${r.rank}`, h('span', { class: 'score-of' }, ` of ${r.of}`))
-      : h('p', { class: 'muted' }, 'You don\'t have a score for this board yet.'),
+      : h('p', { class: 'muted' }, d.scored < 2 ? 'Ranks appear once the first weekly scores are in.' : 'You don\'t have a score for this board yet.'),
     h('p', { class: 'small muted' }, r && !r.shares
       ? 'Only you see your rank. You chose to share your score only with your manager, so you\'re not on the board.'
       : 'Only you see your rank.'));
@@ -62,7 +62,7 @@ function topCard(d) {
         h('span', { class: 'top-pos', 'aria-hidden': 'true' }, String(i + 1)),
         h('span', { class: 'top-name' }, p.name, p.me ? h('span', { class: 'pill pill-accent' }, 'You') : null),
         h('span', { class: 'top-score' }, String(p.score)))))
-      : h('p', { class: 'muted' }, 'No scores to show yet.'));
+      : h('p', { class: 'muted' }, d.scored < 2 ? 'Appears once the first weekly scores are in.' : 'No scores to show yet.'));
 }
 
 function improvedCard(d) {

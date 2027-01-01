@@ -230,7 +230,7 @@ function editTaskSheet(t) {
   const project = projectPicker(d.projects, { preset: t.project_id });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()), value: t.due_date || '' });
   const when = whenControls({ value: { time_from: t.time_from, time_to: t.time_to } });
-  const hrs = hoursPicker({ estimate: t.estimate_h, daily: t.daily_h });
+  const hrs = hoursPicker({ estimate: t.estimate_h, daily: t.daily_h, notSure: !t.daily_h && (t.estimate_h === null || t.estimate_h === undefined) ? 'on' : false });
   const prio = chips({ label: 'Priority', options: PRIO_OPTIONS, value: t.priority || 'normal' });
   const err = h('p', { class: 'form-error', role: 'alert' });
   openSheet({

@@ -63,7 +63,8 @@ export function renderSetup(root, app, step) {
         toast(err.message, 'error');
         app.go(`#/setup/${step}`);
       });
-     app.go(step === 6 ? (me.status === 'active' ? '#/today' : '#/waiting') : `#/setup/${step + 1}`);
+    // Already approved (setting up again after a reset): straight into the app, no waiting for approval.
+    app.go(step === 6 ? (me.status === 'active' ? '#/today' : '#/waiting') : `#/setup/${step + 1}`);
   });
 
   mount(root, h('div', { class: 'setup' },
@@ -85,7 +86,7 @@ export const STEP_FORMS = { 1: (me, opt) => step1(me, opt, {}), 3: (me, opt) => 
 // ---- Step 1: About you --------------------------------------------------------------
 function step1(me, opt, d) {
   const name = h('input', { class: 'input', type: 'text', maxlength: '60', autocomplete: 'name', value: d.name ?? me.name ?? '' });
-   const roleLocked = me.status === 'active' && !me.resetup;
+  const roleLocked = me.status === 'active' && !me.resetup; // setting up again: the role is chosen again
   const role = chips({ label: 'Your role', options: opt.roles || [], value: d.role ?? me.role ?? null });
   const exp = chips({ label: 'Experience', options: opt.experience || [], value: d.experience ?? me.experience ?? null });
   const skills = chips({ label: 'Main skills (choose any)', options: (opt.skills || []).map((s) => ({ key: s, label: s })), value: d.skills ?? me.skills ?? [], multi: true });

@@ -25,6 +25,9 @@
  *    reassigned.
  *  - 1.13.4: a task's steps show as "2 of 5 steps"; the manager's Edit form
  *    can add, tick or remove steps (saved at once).
+ *  - 1.20: the same task given to several people is one line, "3 of 13 done";
+ *    tap it to see each person. The Assign form shows only what is always
+ *    needed; time slot, repeat, priority and note are under "More options".
  *
  * Also exports the shared pieces (assignSheet, editSheet, taskRow) used by
  * the members' Assign tab (assign.js).
@@ -61,6 +64,7 @@ export function renderTasks(container, app, where) {
   const view = where.view || 'projects';
   let data = store.get(CACHE_KEY);       // tasks, active people and active projects
   let sdata = store.get(SETTINGS_KEY);   // projects with their overview (shared with Settings)
+  const openGroups = new Set(); // tasks for several people that were opened
   const f = { person: view === 'all' ? (where.id || '') : '', project: '', status: where.status || 'open', q: '' };
   const body = h('div', { class: 'stack' });
   // Group project: the messages between its people (1.16). Made once, so typing survives a redraw.
@@ -69,7 +73,7 @@ export function renderTasks(container, app, where) {
   const assignBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
     if (!data) { toast('Still loading. Try again in a moment.'); return; }
     assignSheet({ people: data.people, projects: data.projects, projectId: view === 'project' ? where.id : '', action: 'mgrAssignTask', withNote: 'note',
-      repeat: true, onDone: (t) => { data.tasks.unshift(t); save(); },
+      repeat: true, onDone: (...made) => { data.tasks.unshift(...made); save(); },
       onRepeat: (r) => { data.repeats = [...(data.repeats || []), r]; save(); load(); } });
   } }, icon('plus', 18), 'Assign a task');
   const nav = h('nav', { class: 'subnav', 'aria-label': 'Projects sections' }, [['projects', 'Projects', '#/projects'], ['all', 'All tasks', '#/projects/all']].map(([k, label, href]) => {
@@ -137,13 +141,39 @@ export function renderTasks(container, app, where) {
     // Search: task title, person or project. Only the list redraws while typing, so the box keeps focus.
     const search = h('input', { class: 'input', type: 'search', placeholder: 'Search tasks', 'aria-label': 'Search tasks', value: f.q });
     const listCard = h('div');
+    const row = (t) => taskRow(t, today, { showPerson: true, onEdit: OPEN.includes(t.status) ? () => edit(t) : null });
+    // Copies of one task (same title, project, due date, giver and moment) are one line, unless one person is chosen.
+    const keyOf = (t) => [t.title, t.project_id, t.assigned_by_name, String(t.created_at).slice(0, 15)].join('|');
+    const copies = new Map();
+    pool.forEach((t) => { if (t.assigned_by_name && !t.repeat) { const k = keyOf(t); if (!copies.has(k)) copies.set(k, []); copies.get(k).push(t); } });
+    const together = (list) => {
+      const seen = new Set(), out = [];
+      list.forEach((t) => {
+        const k = keyOf(t), all = f.person ? null : copies.get(k);
+        if (!all || all.length < 2 || !all.includes(t)) { out.push([t]); return; }
+        if (!seen.has(k)) { seen.add(k); out.push(all); }
+      });
+      return out;
+    };
+    const groupRow = (all) => {
+      const live = all.filter((t) => t.status !== 'cancelled'), done = live.filter((t) => t.status === 'done').length, t = all[0], k = keyOf(t);
+      const late = live.filter((x) => OPEN.includes(x.status) && x.due_date && x.due_date < today).length, blocked = live.filter((x) => x.status === 'blocked').length;
+      return h('li', { class: 'task' }, h('details', { class: 'task-group', open: openGroups.has(k), ontoggle: (e) => { if (e.target.open) openGroups.add(k); else openGroups.delete(k); } },
+        h('summary', null,
+          h('span', { class: 'task-text' }, h('span', { class: 'task-title' }, t.title),
+            h('span', { class: 'task-meta' }, [`${live.length} people`, t.project_name, t.due_date ? `Due ${fmtDay(t.due_date)}` : ''].filter(Boolean).join(' · ')),
+            h('span', { class: 'wtask-bar', 'aria-hidden': 'true' }, h('span', { style: { width: `${live.length ? Math.round(done / live.length * 100) : 0}%` } }))),
+          h('span', { class: 'task-pills' }, late ? h('span', { class: 'pill pill-alert' }, `${late} overdue`) : null, blocked ? h('span', { class: 'pill pill-alert' }, `${blocked} blocked`) : null,
+            h('span', { class: 'pill' + (done === live.length && done ? ' pill-accent' : '') }, `${done} of ${live.length} done`)), icon('chevron', 18)),
+        h('ul', { class: 'task-list' }, [...all].sort((a, b) => a.assignee_name.localeCompare(b.assignee_name)).map(row))));
+    };
     const drawList = () => {
       const q = f.q.trim().toLowerCase();
       const list = pool.filter((t) => (!f.person || t.assignee_id === f.person) && (project || !f.project || t.project_id === f.project) && matches(t, f.status, today)
         && (!q || `${t.title} ${t.assignee_name} ${t.project_name}`.toLowerCase().includes(q)))
         .sort(byDue);
       mount(listCard, card(null, list.length
-        ? h('ul', { class: 'task-list' }, list.map((t) => taskRow(t, today, { showPerson: true, onEdit: OPEN.includes(t.status) ? () => edit(t) : null })))
+        ? h('ul', { class: 'task-list' }, together(list).map((g) => (g.length > 1 ? groupRow(g) : row(g[0]))))
         : empty('No tasks here', q ? 'No task matches your search.' : f.status === 'all' && !f.person && !f.project ? 'Use "Assign a task" to give someone work.' : 'Try another filter.')));
     };
     search.addEventListener('input', () => { f.q = search.value; drawList(); });
@@ -244,7 +274,7 @@ export function taskRow(t, today, opts) {
 
 /**
  * The assign form. opts: { people, projects, action, withNote, assigneeId and projectId (optional: chosen already),
- *   repeat (manager: offer "Repeat"), onDone(task), onRepeat(repeat) }
+ *   repeat (manager: offer "Repeat"), onDone(task, …one per person), onRepeat(repeat) }
  * Tick one or more people: each gets their own copy of the task.
  * withNote: 'note' (the manager's note goes to the person's notes) or 'task'
  * (an assigner's note is kept on the task).
@@ -270,8 +300,13 @@ export function assignSheet(opts) {
       const box = h('input', { type: 'checkbox', checked: picked.has(p.id) });
       boxes.set(p.id, box);
       box.addEventListener('change', () => { if (box.checked) picked.add(p.id); else picked.delete(p.id); sync(); });
-      return h('label', { class: 'pick' }, box, h('span', null, p.name, h('span', { class: 'small muted' }, ` ${p.role_label}`)));
+      return h('label', { class: 'pick' }, box, h('span', null, p.name, h('span', { class: 'small muted' }, ` ${p.role_label}`), p.setup_done === false ? h('span', { class: 'pill pill-warn' }, 'Setup not finished') : null));
     }));
+  // Opened from one person: just their name, with Change to pick others.
+  const chosen = opts.assigneeId && opts.people.find((p) => p.id === opts.assigneeId);
+  const whoField = field('Assign to', who);
+  const whoLine = chosen ? h('p', { class: 'assign-who' }, 'For ', h('strong', null, chosen.name), ' ', h('button', { type: 'button', class: 'btn-link small', onclick: () => { whoLine.hidden = true; whoField.hidden = false; } }, 'Change')) : null;
+  if (chosen) whoField.hidden = true;
   const project = projectPicker(opts.projects, { preset: opts.projectId || '' });
   project.select.addEventListener('change', showCount);
   project.el.addEventListener('click', () => showCount()); // the quick buttons under it
@@ -296,11 +331,12 @@ export function assignSheet(opts) {
   const err = h('p', { class: 'form-error', role: 'alert' });
   // Repeat (manager only): a fresh task each work day, or on chosen days each week; and an optional time slot.
   const when = whenControls({ repeat: !!opts.repeat, onChange: (v) => { dueField.hidden = v !== 'no'; } });
+  const more = h('details', { class: 'fold more-options' }, h('summary', null, opts.repeat ? 'More options: time slot, repeat, priority, note' : 'More options: time slot, priority, note'),
+    h('div', { class: 'stack-tight' }, ...when.el, prio.el,
+      field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.')));
   openSheet({
     title: 'Assign a task',
-    body: [field('Task', title), field('Assign to', who), pickCount, project.el, newProject,
-      ...when.el, dueField, est.el, prio.el,
-      field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.'), err, busy],
+    body: [field('Task', title), whoLine, whoField, pickCount, project.el, newProject, dueField, est.el, more, err, busy],
     actions: [
       { label: 'Cancel' },
       {
@@ -311,7 +347,7 @@ export function assignSheet(opts) {
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
           if (!picked.size) { err.textContent = 'Please tick who the task is for.'; return false; }
           if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
-          if (w.error) { err.textContent = w.error; return false; }
+          if (w.error) { more.open = true; err.textContent = w.error; return false; }
           if (est.check()) { err.textContent = est.check(); return false; }
           const hrs = est.get();
           // A repeating task makes one task per day, so "hours a day" is each one's estimate.
@@ -320,8 +356,11 @@ export function assignSheet(opts) {
           const ids = opts.people.filter((p) => picked.has(p.id)).map((p) => p.id);
           let ok = 0, queued = 0;
           const warnings = [];
-          for (const id of ids) {
-            if (ids.length > 1) busy.textContent = `Assigning ${ok + 1} of ${ids.length}…`;
+          // The manager's task for several people goes in one step (1.20): everyone gets it, or nobody.
+          const batch = every === 'no' && opts.action === 'mgrAssignTask' ? [ids] : ids.map((x) => [x]);
+          for (const set of batch) {
+            const id = set[0];
+            if (ids.length > 1) busy.textContent = set.length > 1 ? `Assigning to ${set.length} people…` : `Assigning ${ok + 1} of ${ids.length}…`;
             try {
               if (every !== 'no') {
                 const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: repEst,
@@ -330,13 +369,13 @@ export function assignSheet(opts) {
                 if (r.slot_warning) warnings.push(r.slot_warning);
               } else {
                 const r = await api.enqueue(opts.action, {
-                  title: t, assignee_id: id, project_id: project.get(), due_date: due.value,
+                  title: t, ...(set.length > 1 ? { assignee_ids: set } : { assignee_id: id }), project_id: project.get(), due_date: due.value,
                   estimate_h: hrs.estimate_h, daily_h: hrs.daily_h, priority: prio.get(), note: note.value.trim(),
                   time_from: w.time_from, time_to: w.time_to
                 }, `Assign "${t}"`);
-                if (r.queued) queued++; else { opts.onDone(r.task); if (r.slot_warning) warnings.push(r.slot_warning); }
+                if (r.queued) queued++; else { opts.onDone(...(r.tasks || [r.task])); if (r.slot_warning) warnings.push(r.slot_warning); }
               }
-              ok++;
+              ok += set.length;
             } catch (e) {
               // The ones who have it are unticked, so pressing Assign again never gives them a second copy.
               busy.textContent = '';
@@ -379,6 +418,7 @@ export function editSheet(t, opts) {
     (t.assignee_active ? [] : [h('option', { value: t.assignee_id, selected: true }, `${t.assignee_name} (deactivated)`)]),
     movable.map((p) => h('option', { value: p.id, selected: p.id === t.assignee_id }, `${p.name} (${p.role_label})`))) : null;
   const note = opts.manager ? h('textarea', { class: 'input', rows: '2', maxlength: '500' }) : null;
+  const when = opts.manager ? whenControls({ value: { time_from: t.time_from, time_to: t.time_to } }) : null; // 1.20: move its set time here
   const err = h('p', { class: 'form-error', role: 'alert' });
   const send = async (payload, label) => {
     try {
@@ -393,7 +433,7 @@ export function editSheet(t, opts) {
   };
   const sheet = openSheet({
     title: `Edit "${t.title}"`,
-    body: [title ? field('Task', title) : null, who ? field('Assigned to', who, proj && proj.members ? 'Only people on this project. Add more in Projects, Edit.' : null) : null, field('Due date', due), prio.el,
+    body: [title ? field('Task', title) : null, who ? field('Assigned to', who, proj && proj.members ? 'Only people on this project. Add more in Projects, Edit.' : null) : null, field('Due date', due), ...(when ? when.el : []), prio.el,
       est ? est.el : h('p', { class: 'small muted' }, `Estimate ${fmtHours(t.estimate_h)}: locked because work has started.`), lockedNote,
       note ? field('Note to the assignee (optional)', note, 'It goes into your notes with them.') : null,
       // 1.13.4: the manager can see and change the task's steps (saved at once, apart from Save).
@@ -411,6 +451,11 @@ export function editSheet(t, opts) {
         label: 'Save', kind: 'primary', onClick: async () => {
           err.textContent = '';
           const payload = { due_date: due.value, priority: prio.get() };
+          if (when) {
+            const w = when.get();
+            if (w.error) { err.textContent = w.error; return false; }
+            if (w.time_from !== (t.time_from || '') || w.time_to !== (t.time_to || '')) { payload.time_from = w.time_from; payload.time_to = w.time_to; }
+          }
           if (est && est.check()) { err.textContent = est.check(); return false; }
           if (est) {
             const hv = est.get();

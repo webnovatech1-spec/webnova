@@ -109,6 +109,8 @@ export function projectRoom(id, { tasks = true, onLoad = null } = {}) {
     h('div', { class: 'task-pills' }, h('span', { class: 'pill' + (t.status === 'blocked' ? ' pill-alert' : t.status === 'in_progress' ? ' pill-accent' : t.status === 'done' ? ' pill-muted' : '') }, STATUS[t.status] || t.status))));
 
   const load = async () => {
+    const before = data ? null : api.lastRead('projectSpace', { project_id: id }); // opened before in this visit: shown at once
+    if (before) { data = before; if (onLoad) onLoad(data); draw(); }
     try {
       data = await api.read('projectSpace', { project_id: id });
       if (onLoad) onLoad(data);

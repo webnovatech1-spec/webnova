@@ -226,20 +226,21 @@ export function renderPeople(body, app) {
       p.auto_approve = on; save();
       api.enqueue('mgrSetAutoApprove', { user_id: p.id, auto_approve: on }, `Trusted setting for ${p.name}`)
         .then((r) => toast(r.queued ? 'Saved. It will be sent when you\'re back online.'
-          : on ? `Done. ${p.name}'s own small tasks now open without waiting. You see them under "Opened without waiting" and can undo one.` : `Done. ${p.name}'s new tasks wait for approval again.`))
+          : on ? `Done. ${p.name}'s own tasks of up to 4 hours now open without waiting. You see them under "Opened without waiting" and can undo one.` : `Done. ${p.name}'s tasks of more than 1 hour wait for approval again.`))
         .catch((e) => { toast(e.message, 'error'); load(); });
     });
 
     return h('li', { class: 'person-row' + (active ? '' : ' person-inactive') },
       h('div', { class: 'person-main' },
         h('p', { class: 'person-name' }, active ? h('a', { href: `#/team/${encodeURIComponent(p.id)}` }, p.name || p.email) : (p.name || p.email),
-          p.demo ? h('span', { class: 'pill' }, 'Demo') : null),
+          p.demo ? h('span', { class: 'pill' }, 'Demo') : null,
+          active && p.setup_done === false ? h('span', { class: 'pill pill-warn', title: 'They can\'t start a day until they sign in and finish setup.' }, 'Setup not finished') : null),
         h('p', { class: 'muted small' }, `${p.email}${p.shift_start ? ' · ' + fmtHHMM(p.shift_start) + ' – ' + fmtHHMM(p.shift_end) : ''}`)),
       h('span', { class: 'pill' + (active ? '' : ' pill-muted') }, statusText),
       h('div', { class: 'person-actions' }, role,
         active ? h('label', { class: 'switch inline-label' }, assign, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Can assign tasks') : null,
         active ? h('label', { class: 'switch inline-label' }, approve, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Deputy: can approve') : null,
-        active ? h('label', { class: 'switch inline-label', title: 'Their own small tasks open without waiting for approval' }, trusted, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Trusted: small tasks skip approval') : null,
+        active ? h('label', { class: 'switch inline-label', title: 'Everyone\'s own tasks of up to 1 hour open without waiting; for trusted people this goes up to 4 hours (Settings, Rules)' }, trusted, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), 'Trusted: longer tasks skip approval too') : null,
         active ? [codeBtn, resetBtn, deactBtn] : (p.status === 'deactivated' || p.status === 'rejected' ? reactBtn : null)));
   }
 

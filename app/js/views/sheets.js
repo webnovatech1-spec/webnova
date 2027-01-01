@@ -228,7 +228,7 @@ export function addTaskSheet(app, prefill = {}) {
   // Members can start a project too; it waits for approval (Approvals.gs).
   const newProject = quickProject((p) => { project.add(p); d.projects = [...(d.projects || []), p]; toast(`Project "${p.name}" sent for approval. You can add tasks to it now.`); }, { member: true });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
-  const est = hoursPicker({ estimate: prefill.estimate_h, daily: prefill.daily_h }); // a total estimate, or about X h a day (1.13.4)
+  const est = hoursPicker({ estimate: prefill.estimate_h, daily: prefill.daily_h, notSure: true }); // a total estimate, about X h a day (1.13.4), or "Not sure yet" (1.20)
   const err = errorLine();
   // Repeat: daily or weekly work (for example "Upwork bidding") made by itself on each of those days.
   const dueField = field('Due date (optional)', due);
@@ -242,6 +242,7 @@ export function addTaskSheet(app, prefill = {}) {
       ...when.el,
       dueField,
       est.el,
+      d.small_task_h ? h('p', { class: 'field-hint' }, `Up to ${fmtHours(d.small_task_h)}: it opens at once. Anything longer is approved first.`) : null,
       err
     ],
     actions: [
@@ -256,7 +257,8 @@ export function addTaskSheet(app, prefill = {}) {
           if (w.error) { err.textContent = w.error; return false; }
           if (est.check()) { err.textContent = est.check(); return false; }
           const hrs = est.get();
-          if (hrs.estimate_h === '' && hrs.daily_h === '' && !w.time_from) { err.textContent = 'Please choose an estimate, hours a day or a time slot.'; return false; }
+          if (hrs.estimate_h === '' && hrs.daily_h === '' && !w.time_from && !est.unsure()) { err.textContent = 'How long will it take? If you don\'t know, choose "Not sure yet".'; return false; }
+          if (w.every !== 'no' && est.unsure() && !w.time_from) { err.textContent = 'A repeating task needs an estimate or a time slot.'; return false; }
           if (w.every !== 'no') {
             // A repeating task makes one task per day, so "hours a day" is simply each one's estimate.
             const rr = await act('saveRepeat', { title: t, project_id: project.get(), estimate_h: hrs.daily_h !== '' ? hrs.daily_h : hrs.estimate_h, every: w.every, days: w.days, time_from: w.time_from, time_to: w.time_to }, `Repeat "${t}"`);
@@ -266,10 +268,10 @@ export function addTaskSheet(app, prefill = {}) {
             toast(rr.queued ? 'Saved on this device. It will be sent when you\'re back online.' : 'Repeating task sent for approval. Once approved, a fresh one is added to your plan on each of its days.');
             return true;
           }
-          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: hrs.estimate_h, daily_h: hrs.daily_h, time_from: w.time_from, time_to: w.time_to }, `Add task "${t}"`);
+          const r = await act('addTask', { title: t, project_id: project.get(), due_date: due.value, estimate_h: hrs.estimate_h, daily_h: hrs.daily_h, time_from: w.time_from, time_to: w.time_to, no_estimate: est.unsure() }, `Add task "${t}"`);
           if (!r.ok) { err.textContent = r.message; return false; }
           project.remember();
-          // 1.13.4: a trusted person's small task opens at once (no wait).
+          // A small task opens at once (1.13.4 trusted people, 1.20 everyone).
           toast(savedText(r, r.data && r.data.auto_ok ? 'Added. It\'s ready to plan and start (no approval needed for small tasks).'
             : 'Sent for approval. It shows in My tasks, and you can start it once it is approved.'));
           return true;
@@ -312,8 +314,8 @@ export function blockSheet(app, { block = null, workDate, overtime = false, task
 
   const now = serverNow();
   const round5 = (dt) => new Date(Math.floor(dt.getTime() / 300000) * 300000);
-  const start = h('input', { class: 'input', type: 'time', step: '300', value: hhmmOf(block ? block.start : round5(new Date(now - 30 * 60000))) });
-  const end = h('input', { class: 'input', type: 'time', step: '300', value: hhmmOf(block && block.end ? block.end : round5(now)) });
+  const start = h('input', { class: 'input', type: 'time', step: '60', value: hhmmOf(block ? block.start : round5(new Date(now - 30 * 60000))) });
+  const end = h('input', { class: 'input', type: 'time', step: '60', value: hhmmOf(block && block.end ? block.end : round5(now)) });
   const err = errorLine();
 
   const actions = [{ label: 'Cancel' }];
@@ -521,7 +523,7 @@ export function fixTimerSheet(app) {
       } }, 'Stop at this time'));
   } else {
     const tasks = [...(d.plan || []), ...(d.open_tasks || [])]
-      .filter((t, i, all) => !t.draft && !['done', 'cancelled'].includes(t.status) && ((t.estimate_h !== null && t.estimate_h !== undefined) || t.daily_h) && all.findIndex((x) => x.id === t.id) === i);
+      .filter((t, i, all) => !t.draft && !['done', 'cancelled'].includes(t.status) && all.findIndex((x) => x.id === t.id) === i);
     const sel = h('select', { class: 'input', 'data-key': 'fix-task' }, h('option', { value: '' }, 'Choose a task'), tasks.map((t) => h('option', { value: t.id }, t.title)));
     if (d.resume_task_id) sel.value = d.resume_task_id;
     const box = timeBox(ago(15), 'fix-from');

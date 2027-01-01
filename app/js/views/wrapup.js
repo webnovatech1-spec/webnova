@@ -14,7 +14,10 @@
  *     on. Other roles with their own numbers (designs, videos and views;
  *     reports, visitors and clicks; posts, views, engagement rate and new
  *     followers; campaigns and leads) type in what's new since last time.
- *  4. Energy 1 to 5, then Check out.
+ *  4. Energy 1 to 5.
+ *  5. Summary (1.20): the day's hours, what is done and what goes on, and any
+ *     time not logged. Nothing is sent until Check out is tapped here. It can
+ *     be undone for 30 minutes (today.js); the answers are kept for that.
  *
  * Swipe left or right, or use Back and Next. Answers are kept on this
  * device while you go (a refresh or switching modes loses nothing).
@@ -29,7 +32,7 @@
 import { h, mount, icon, toast, celebrate } from '../ui.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
-import { act, nova } from '../day.js';
+import { act, nova, getDay, blockMinutes } from '../day.js';
 import { fmtTime, fmtDuration } from '../fmt.js';
 const fmtMin = (m) => fmtDuration(Math.round(m));
 import { fmtDay, fmtHours, fmtMoney } from '../fmt.js';
@@ -62,10 +65,25 @@ function loadDraft(key, date) {
 const saveDraft = (key, d) => store.set(key, d);
 
 function taskDraft(draft, t, prefillMin) {
-  if (!draft.tasks[t.id]) {
-    draft.tasks[t.id] = { result: t.status === 'blocked' ? 'blocked' : 'in_progress', outcome: '', reason: '', detail: '', hours: quarter(prefillMin), prefill: quarter(prefillMin) };
+  const now = quarter(prefillMin);
+  const x = draft.tasks[t.id];
+  if (!x) {
+    draft.tasks[t.id] = { result: t.status === 'blocked' ? 'blocked' : 'in_progress', outcome: '', reason: '', detail: '', hours: now, prefill: now };
+  } else if (now !== x.prefill) {
+    // 1.18: the timer went on since this card was first opened. The hours follow it, so an old
+    // number never replaces time worked. A change made with "Fix" is kept: later time is added to it.
+    if (x.hours === x.prefill) x.hours = now;
+    else if (x.prefill > 0) x.hours = Math.min(16, Math.max(0, x.hours + now - x.prefill));
+    else { x.hours = Math.max(x.hours, now); x.fixing = x.hours !== now; } // typed in before the timer had anything
+    x.prefill = now;
   }
   return draft.tasks[t.id];
+}
+
+/** Minutes on a task today, counted from the day's log up to this moment (a running timer included). */
+function workedMin(d, t) {
+  const mine = (d.log || []).filter((b) => b.type === 'task' && b.task_id === t.id && b.work_date === d.work_date);
+  return mine.length ? mine.reduce((s, b) => s + blockMinutes(b, serverNow()), 0) : t.logged_today_min;
 }
 
 // ---- Pieces ------------------------------------------------------------------------------
@@ -157,8 +175,8 @@ function leftPart(t, x, save, rerender, keyPrefix) {
 }
 
 /** The Tasks card body (shared with confirmCard). rerender: draw again after a choice. */
-function tasksBody(tasks, draft, save, rerender, reasons, keyPrefix) {
-  if (!tasks.length) return h('p', { class: 'muted' }, 'Nothing was planned. That\'s fine. Go on to the next card.');
+function tasksBody(tasks, draft, save, rerender, reasons, keyPrefix, doneCount = 0) {
+  if (!tasks.length) return h('p', { class: 'muted' }, doneCount ? 'No open tasks left for today. Well done.' : 'Nothing was planned. That\'s fine. Go on to the next card.');
   return h('ul', { class: 'wrap-tasks' }, tasks.map((t) => {
     const x = draft.tasks[t.id];
     const pick = (field) => (v) => { x[field] = v; save(); rerender(); };
@@ -203,17 +221,49 @@ function tasksPayload(tasks, draft) {
 
 // ---- Wrap-up mode --------------------------------------------------------------------------
 
+/** After "Undo check-out": the answers given are back. Hours already saved count as the timer's, so they aren't added twice. */
+export function restoreWrap(date) {
+  const u = store.get('wrapUndo');
+  if (!u || u.date !== date) return;
+  Object.values(u.tasks || {}).forEach((x) => { x.prefill = x.hours; x.fixing = false; });
+  store.set('wrapDraft', { ...u, step: 0 });
+  store.set('wrapUndo', null);
+}
+
+/** Tasks finished today before the wrap-up. */
+function doneToday(d) {
+  const list = (d.plan || []).filter((t) => t.status === 'done');
+  (d.done_recent || []).forEach((t) => { if (t.done_date === d.work_date && !list.some((x) => x.id === t.id)) list.push(t); });
+  return list;
+}
+
+function doneList(list, title) {
+  return list.length ? h('div', { class: 'wrap-done' }, h('p', { class: 'field-label' }, `${title} (${list.length})`),
+    h('ul', { class: 'plain-list' }, list.map((t) => h('li', null, icon('check', 16), h('span', null, t.title, t.outcome ? h('span', { class: 'muted small' }, ` · ${t.outcome}`) : null))))) : null;
+}
+
 export function wrapMode(d) {
   const KEY = 'wrapDraft';
   const draft = loadDraft(KEY, d.work_date);
   const save = () => saveDraft(KEY, draft);
   const tasks = [...(d.plan || [])].filter(isOpen).sort((a, b) => (b.is_top3 ? 1 : 0) - (a.is_top3 ? 1 : 0));
-  tasks.forEach((t) => taskDraft(draft, t, t.logged_today_min));
+  const fresh = () => { const now = getDay(); const day = now && now.work_date === d.work_date ? now : d; tasks.forEach((t) => taskDraft(draft, t, workedMin(day, t))); };
+  fresh();
   const bd = !!d.numbers;
   // Other roles' own numbers (designs, videos, posts, visitors…), when their role has any.
   const rn = d.role_numbers && (d.role_numbers.fields || []).length ? d.role_numbers : null;
   draft.role = draft.role || {};
-  const steps = ['tasks', 'question', ...(bd || rn ? ['numbers'] : []), 'energy'];
+  if (!draft.seeded) { // answers already given today (a check-out that was undone, perhaps on another device)
+    draft.seeded = true;
+    const n = d.numbers || {}, day = d.day || {};
+    const fill = (k, v) => { if (v && !Object.keys(draft[k] || {}).length) draft[k] = { ...v }; };
+    fill('pipeline', n.today_pipeline); fill('hunting', n.today_hunting); fill('role', rn && rn.today);
+    if (!draft.best_lead && n.today_hunting && n.today_hunting.best_lead) draft.best_lead = n.today_hunting.best_lead;
+    if (!draft.learned && day.learned) draft.learned = day.learned;
+    if (!draft.extra && day.extra) draft.extra = day.extra;
+    if (!draft.energy && day.energy) draft.energy = day.energy;
+  }
+  const steps = ['tasks', 'question', ...(bd || rn ? ['numbers'] : []), 'energy', 'summary'];
   draft.step = Math.min(draft.step || 0, steps.length - 1);
   save();
 
@@ -223,7 +273,7 @@ export function wrapMode(d) {
   function go(n) { draft.step = Math.max(0, Math.min(steps.length - 1, n)); message = ''; save(); render(); root.querySelector('.wrap-body')?.focus(); }
 
   function body(step) {
-    if (step === 'tasks') return [h('h2', { class: 'card-title' }, 'Your tasks today'), tasksBody(tasks, draft, save, render, d.block_reasons || [], 'w')];
+    if (step === 'tasks') return [h('h2', { class: 'card-title' }, 'Your tasks today'), tasksBody(tasks, draft, save, render, d.block_reasons || [], 'w', doneToday(d).length), doneList(doneToday(d), 'Finished today')];
     if (step === 'question') {
       const extraKey = d.question === 'break' ? 'What did you do in your break?' : 'Anything exciting to mention?';
       return [h('h2', { class: 'card-title' }, 'One question'),
@@ -255,6 +305,7 @@ export function wrapMode(d) {
           HUNTING.map((f) => stepper(f.label, draft.hunting[f.key] || 0, set('hunting', f.key), { hint: hint(n.yesterday_hunting, f.key), key: 'w-h-' + f.key })),
           labelled('Best lead today (optional)', textBox(draft.best_lead, 140, (v) => { draft.best_lead = v; save(); }, 'w-lead', 1))] : null];
     }
+    if (step === 'summary') return summary();
     return [h('h2', { class: 'card-title' }, 'Your energy today'),
       h('div', { class: 'energy', role: 'radiogroup', 'aria-label': 'Energy from 1 to 5' },
         ENERGY.map((label, i) => h('button', {
@@ -264,10 +315,37 @@ export function wrapMode(d) {
       h('p', { class: 'field-hint' }, 'Only your manager sees this. It helps spot a heavy week early.')];
   }
 
+  /** The day at a glance; nothing is sent before Check out. */
+  function summary() {
+    fresh(); save();
+    const now = getDay(), day = now && now.work_date === d.work_date ? now : d;
+    const log = (day.log || []).filter((b) => b.work_date === day.work_date), sum = (list) => list.reduce((s, b) => s + blockMinutes(b, serverNow()), 0);
+    // Hours changed or typed on the Tasks card count too.
+    const fixed = tasks.reduce((s, t) => { const x = draft.tasks[t.id]; return s + (x.hours !== x.prefill ? (x.hours - x.prefill) * 60 : 0); }, 0);
+    const worked = Math.max(0, sum(log.filter((b) => b.type !== 'break')) + fixed), breaks = sum(log.filter((b) => b.type === 'break'));
+    const gaps = dayGaps(day), gapMin = gaps.reduce((s, g) => s + (new Date(g.end) - new Date(g.start)) / 60000, 0);
+    const by = (k) => tasks.filter((t) => draft.tasks[t.id].result === k);
+    const done = [...doneToday(day), ...by('done').map((t) => ({ ...t, outcome: draft.tasks[t.id].outcome }))];
+    const names = (label, list) => (list.length ? h('p', { class: 'small' }, h('strong', null, `${label}: `), list.map((t) => t.title).join(', ')) : null);
+    const running = day.current && day.current.type === 'task' ? day.current.task_title : '';
+    return [h('h2', { class: 'card-title' }, 'Ready to check out?'),
+      h('div', { class: 'sum-row' },
+        [[worked < 1 ? '0 min' : fmtMin(worked), 'worked'], [breaks < 1 ? 'None' : fmtMin(breaks), 'breaks'], [String(done.length), done.length === 1 ? 'task done' : 'tasks done']].map(([v, l]) => h('div', { class: 'sum-item' }, h('strong', null, v), h('span', null, l)))),
+      gapMin ? h('div', { class: 'notice notice-warn sum-gap' }, icon('clock', 20), h('div', null,
+        h('p', null, h('strong', null, `${fmtMin(gapMin)} not logged`), `: ${gaps.slice(0, 3).map((g) => slotOf(g)).join(', ')}${gaps.length > 3 ? ' and more' : ''}.`),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'w-gaps', onclick: () => {
+          const c = document.querySelector('.gaps-card'); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); const s = c.querySelector('select'); if (s) s.focus({ preventScroll: true }); }
+        } }, 'Add this time'))) : null,
+      doneList(done, 'Done today'), names('Goes on next time', by('in_progress')), names('Blocked', by('blocked')),
+      running ? h('p', { class: 'small muted' }, `The timer on "${running}" stops when you check out.`) : null,
+      h('p', { class: 'field-hint' }, 'You can undo a check-out for 30 minutes.')];
+  }
+
   async function checkOut(btn) {
+    fresh(); save(); // the timer's hours as they are right now
     const problem = tasksProblem(tasks, draft);
     if (problem) { draft.step = 0; message = problem; save(); render(); return; }
-    if (!draft.energy) { message = 'Choose your energy for today (1 to 5).'; render(); return; }
+    if (!draft.energy) { draft.step = steps.indexOf('energy'); message = 'Choose your energy for today (1 to 5).'; save(); render(); return; }
     btn.disabled = true;
     const at = serverNow().toISOString();
     const payload = { at, tasks: tasksPayload(tasks, draft), learned: draft.learned.trim(), energy: draft.energy };
@@ -293,18 +371,22 @@ export function wrapMode(d) {
     });
     btn.disabled = false;
     if (!r.ok) { message = r.message; render(); return; }
+    store.set('wrapUndo', draft); // for "Undo check-out"
     store.set(KEY, null);
     if (party) celebrate(party);
     nova('wrapup');
     toast(r.queued ? 'Checked out on this device. It will be sent when you\'re back online.' : 'Checked out. Have a good evening!');
   }
 
+  const stepProblem = (step) => (step === 'tasks' ? tasksProblem(tasks, draft) : step === 'energy' && !draft.energy ? 'Choose your energy for today (1 to 5).' : '');
+
   function render() {
     const i = draft.step, step = steps[i], last = i === steps.length - 1;
     const next = h('button', { type: 'button', class: 'btn btn-primary' + (last ? ' btn-glow' : ''), 'data-key': last ? 'w-checkout' : 'w-next' }, last ? 'Check out' : 'Next');
     next.addEventListener('click', () => {
       if (last) return checkOut(next);
-      if (step === 'tasks') { const p = tasksProblem(tasks, draft); if (p) { message = p; render(); return; } }
+      const p = stepProblem(step);
+      if (p) { message = p; render(); return; }
       go(i + 1);
     });
     mount(root,
@@ -330,7 +412,8 @@ export function wrapMode(d) {
     sx = null;
     if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     if (dx < 0 && draft.step < steps.length - 1) {
-      if (steps[draft.step] === 'tasks') { const p = tasksProblem(tasks, draft); if (p) { message = p; render(); return; } }
+      const p = stepProblem(steps[draft.step]);
+      if (p) { message = p; render(); return; }
       go(draft.step + 1);
     } else if (dx > 0 && draft.step > 0) go(draft.step - 1);
   }, { passive: true });
@@ -403,12 +486,14 @@ export function dayGaps(d) {
     .map(([s, e]) => ({ start: new Date(Math.ceil(s / 60000) * 60000).toISOString(), end: new Date(Math.floor(e / 60000) * 60000).toISOString() }));
 }
 
+const slotOf = (g) => `${fmtTime(g.start)} – ${fmtTime(g.end)}`;
+
 /** The "Time not logged" card: each gap with a task (or meeting, learning, break) and an Add button. */
 export function gapsCard(d) {
   const gaps = dayGaps(d);
   if (!gaps.length) return null;
   const tasks = [...(d.plan || []), ...(d.open_tasks || [])]
-    .filter((t, i, all) => !t.draft && ((t.estimate_h !== null && t.estimate_h !== undefined) || t.daily_h) && all.findIndex((x) => x.id === t.id) === i);
+    .filter((t, i, all) => !t.draft && all.findIndex((x) => x.id === t.id) === i);
   const row = (g) => {
     const mins = Math.round((new Date(g.end) - new Date(g.start)) / 60000);
     const sel = h('select', { class: 'input gap-select', 'aria-label': `What you did ${fmtTime(g.start)} to ${fmtTime(g.end)}`, 'data-key': 'gap-' + g.start },

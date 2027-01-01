@@ -18,8 +18,12 @@
  * Also 1.13.4: "Approve all from <name>" for anyone with 2 or more things
  * waiting (not hours requests), and "Opened without waiting": small tasks
  * from trusted people in the last 2 days, each with Undo.
+ * 1.20: everyone's own small tasks open without waiting; an item leaves the
+ * list the moment it is decided (it comes back if the server refuses); and the
+ * Morning board shows the same list (approvalsCard({ board: true })).
  */
 import * as api from '../api.js';
+import { store } from '../store.js';
 import { h, mount, card, empty, toast, openSheet, field, confirmDialog } from '../ui.js';
 import { pageHeader } from './shell.js';
 import { fmtDay, fmtHours, fmtHHMM } from '../fmt.js';
@@ -27,12 +31,20 @@ import { slotText, typeLabel } from '../projects.js';
 import { setWaiting, onMoreWaiting } from '../counts.js';
 
 /** A card that loads and shows everything waiting. The tab's red badge follows how many are left (counts.js). */
-export function approvalsCard() {
-  const onCount = (n) => setWaiting({ approvals: n });
+const KEY = 'cache:approvals';
+const LISTS = { project: 'projects', task: 'tasks', repeat: 'repeats', hours: 'hours', edit: 'edits' };
+const countOf = (d) => Object.values(LISTS).reduce((s, k) => s + (d[k] || []).length, 0);
+/** board: on the Morning board, with the data it already has; onLeft(how many are left, the list). */
+export function approvalsCard({ board = false, data: given = null, onLeft = null } = {}) {
+  const onCount = (n) => { setWaiting({ approvals: n }); if (onLeft && data) onLeft(n, data); };
   const box = h('div', { class: 'stack' });
-  let data = null;
+  let data = given || store.get(KEY);
+  let fresh = !!given; // the saved copy may be old, so it doesn't change the badge
 
   const decide = async (item, yes, reason = '') => {
+    // Gone at once; the server's answer follows.
+    const list = data[LISTS[item.kind]] || [], i = list.indexOf(item);
+    if (i >= 0) { list.splice(i, 1); drawList(); }
     try {
       const r = await api.send('approve', { kind: item.kind, id: item.id, decision: yes ? 'approve' : 'decline', reason });
       const clash = (r.slot_conflicts || []).length;
@@ -40,8 +52,7 @@ export function approvalsCard() {
         ? (yes ? `Approved. ${item.person_name}'s hours are changed.${clash ? ` ${clash} of their set times are now outside the shift (see their person page).` : ''}` : 'Declined. They see your reason on their Me tab.')
         : item.kind === 'edit' ? (yes ? 'Approved. The change is saved.' : 'Declined. Nothing changed; they see your reason in My tasks.')
         : (yes ? 'Approved.' : 'Declined. They see your reason.'));
-      if (onCount) onCount(r.left);
-      load();
+      if (board) onCount(countOf(data)); else { onCount(r.left); load(); }
     } catch (e) { toast(e.message, 'error'); load(); }
   };
 
@@ -149,28 +160,36 @@ export function approvalsCard() {
     t.status !== 'done' ? h('div', { class: 'row-actions' },
       h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => undoSheet(t) }, 'Undo')) : null);
 
-  const draw = () => {
+  const draw = () => drawList();
+  const drawList = () => {
     if (!data) { mount(box, card('Waiting for approval', h('p', { class: 'muted' }, 'Loading…'))); return; }
     const hours = data.hours || [], edits = data.edits || [], auto = data.auto || [];
     const n = data.projects.length + data.tasks.length + data.repeats.length + hours.length + edits.length;
-    if (onCount) onCount(n);
+    if (fresh && !board) onCount(n);
     const many = n ? groups() : [];
+    if (board) { // the newest few; the rest are in Review
+      const all = [...hours.map(hoursItem), ...edits.map(editItem), ...data.projects.map(projectItem), ...data.tasks.map(taskItem), ...data.repeats.map(repeatItem)];
+      mount(box, all.length ? card(`Waiting for your approval (${n})`, h('ul', { class: 'needs' }, all.slice(0, 4)),
+        all.length > 4 || many.length ? h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-ghost btn-small', href: '#/review' }, all.length > 4 ? `See all ${n}` : 'Open Review')) : null) : null);
+      return;
+    }
     mount(box, card(`Waiting for approval (${n})`, n
       ? [h('p', { class: 'small muted' }, data.is_manager ? 'New projects and tasks, changes to them, and hours changes from the team. Approve, or decline with a reason.' : 'New projects and tasks, and changes to them, from the team. Approve, or decline with a reason.'),
         many.length ? h('div', { class: 'approve-all-row' }, many.map((g) => h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => approveAll(g) },
-          `Approve all from ${g.name.split(' ')[0]} (${g.items.length})`))) : null,
+          `Approve all from ${g.name} (${g.items.length})`))) : null,
         h('ul', { class: 'needs' }, hours.map(hoursItem), edits.map(editItem), data.projects.map(projectItem), data.tasks.map(taskItem), data.repeats.map(repeatItem))]
       : h('p', { class: 'muted' }, 'Nothing waiting. New projects and tasks from the team appear here.')),
     auto.length ? card(`Opened without waiting (${auto.length})`,
-      h('p', { class: 'small muted' }, 'Small tasks from trusted people, in the last 2 days. Undo one if it shouldn\'t be done.'),
+      h('p', { class: 'small muted' }, 'Small tasks people added for themselves, in the last 2 days. Undo one if it shouldn\'t be done.'),
       h('ul', { class: 'needs' }, auto.map(autoItem))) : null);
   };
 
   const load = async () => {
-    try { await api.flush(); data = await api.read('approvals'); draw(); }
+    try { await api.flush(); data = await api.read('approvals'); fresh = true; if (board) onCount(countOf(data)); else store.set(KEY, data); draw(); }
     catch (e) { if (!data) mount(box, card('Waiting for approval', empty('Couldn\'t load approvals', e.message))); }
   };
   draw();
+  if (board) return box;
   load();
   onMoreWaiting(box, () => { load(); });
   return box;

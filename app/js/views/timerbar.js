@@ -4,13 +4,17 @@
  * meeting or learning), the clock, and Pause / Switch / Fix times, so the
  * timer can be handled from anywhere in the app.
  *
+ * 1.20: when nothing has been on the timer for a while, it says so, with one
+ * tap to start the next task.
+ *
  * It shows this device's copy of the day (day.js) and redraws whenever that
  * changes. When the copy is more than 2 minutes old it fetches a fresh one
  * (one getToday call), so moving between tabs doesn't call the server each time.
  */
 import { h, mount, icon } from '../ui.js';
+import { fmtTime } from '../fmt.js';
 import { serverNow } from '../api.js';
-import { getDay, loadDay, dayEvents, stopTimer } from '../day.js';
+import { getDay, loadDay, dayEvents, stopTimer, startBlock, idleInfo, nextTasks } from '../day.js';
 import { fmtElapsed } from '../fmt.js';
 import { switchSheet, fixTimerSheet, TYPE_LABEL } from './sheets.js';
 
@@ -29,9 +33,23 @@ export function timerBar(app) {
   return box;
 }
 
+function idleBar(d, app) {
+  const idle = idleInfo(d);
+  if (!idle || !idle.due) return null;
+  const n = nextTasks(d), next = (d.resume_task_id && n.plan.concat(n.others).find((t) => t.id === d.resume_task_id)) || n.plan[0];
+  return h('div', { class: 'timer-bar timer-bar-idle', role: 'status', 'aria-label': 'Timer' },
+    h('a', { class: 'timer-bar-main', href: '#/today', title: 'Open Today' },
+      icon('clock', 18), h('span', { class: 'timer-bar-what' }, `No timer running since ${fmtTime(idle.since)}`)),
+    h('span', { class: 'timer-bar-btns' },
+      next ? h('button', { type: 'button', class: 'btn btn-small btn-primary', 'data-key': 'bar-start', onclick: () => startBlock('task', next) },
+        icon('play', 16, true), h('span', { class: 'cut' }, `Start ${next.title}`)) : null,
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'bar-choose', onclick: () => switchSheet(app) }, next ? 'Other' : 'Choose a task')));
+}
+
 function barFor(d, app) {
   const day = d && d.day;
-  if (!d || !day || !day.checkin_at || day.checkout_at || !d.current) return null;
+  if (!d || !day || !day.checkin_at || day.checkout_at) return null;
+  if (!d.current) return idleBar(d, app);
   const pair = d.together && d.together.length === 2 ? d.together : null;
   const cur = d.current;
   const what = pair ? `${pair[0].task_title} + ${pair[1].task_title}`

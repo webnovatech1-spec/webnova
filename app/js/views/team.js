@@ -9,7 +9,8 @@
  *    year (days booked ahead included).
  *  - The score is this week's "so far" score once 3 working days are over;
  *    before that, last week's final score, marked "last week".
- *  - A table on wide screens; one card per person on phones.
+ *  - A table when there is room for it; one card per person on phones and on
+ *    smaller screens (1.20: by the room the table has, not the screen width).
  *  - Each name opens the person page (person.js).
  *  - Manage people (#/team/manage, people.js): approve sign-ups, roles,
  *    sign-in codes, deactivate and reactivate.

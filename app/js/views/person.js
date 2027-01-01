@@ -38,19 +38,22 @@ export function renderPerson(container, app, id) {
   const back = h('a', { class: 'btn btn-ghost btn-small back-link', href: '#/team' }, icon('back', 16), 'Team');
   const body = h('div', { class: 'stack' }, card(null, h('p', { class: 'muted' }, 'Loading…')));
   mount(container, back, body);
-  let data = null;
+  let data = api.lastRead('mgrPerson', { user_id: id }); // opened before in this visit: shown at once
+  let typing = false; // something is being written here: a refresh never wipes it
+  body.addEventListener('input', () => { typing = true; });
   const summary = { period: 'week', result: null, loading: false };
 
   const load = async () => {
     try {
       await api.flush();
-      data = await api.read('mgrPerson', { user_id: id });
-      draw();
+      const fresh = await api.read('mgrPerson', { user_id: id });
+      if (typing) Object.assign(data, fresh); else { data = fresh; draw(); }
       const unread = data.notes.filter((n) => n.from === 'member' && !n.read).map((n) => n.id);
       if (unread.length) api.enqueue('readNotes', { ids: unread }, 'Mark replies as read').catch(() => {});
       loadSummary();
     } catch (e) {
-      mount(body, card(null, empty('Couldn\'t open this person', e.message)));
+      if (!data) mount(body, card(null, empty('Couldn\'t open this person', e.message)));
+      else if (e.code !== 'OFFLINE') toast(e.message, 'error');
     }
   };
 
@@ -73,7 +76,7 @@ export function renderPerson(container, app, id) {
     const st = GRID[p.today_status] || { label: p.today_status || '', cls: '' };
     const assignBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => assignSheet({
       people: data.people, projects: data.projects, action: 'mgrAssignTask', withNote: 'note', assigneeId: p.id,
-      onDone: (t) => { if (t.assignee_id === p.id) { data.tasks.push(t); draw(); } }
+      onDone: (...made) => { const t = made.find((x) => x.assignee_id === p.id); if (t) { data.tasks.push(t); draw(); } }
     }) }, icon('plus', 18), 'Assign a task');
     const kudosBtn = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => kudosSheet(p) }, icon('heart', 18), 'Send kudos');
     const shiftText = `${fmtHHMM(p.hours.shift_start)} – ${fmtHHMM(p.hours.shift_end)}`;
@@ -83,6 +86,7 @@ export function renderPerson(container, app, id) {
       card('Reports', h('p', { class: 'small muted' }, 'Their month in figures, and every project and task they have done.'),
         h('div', { class: 'row-actions work-links' }, h('a', { class: 'btn btn-ghost', href: `#/team/${encodeURIComponent(p.id)}/report` }, icon('progress', 18), 'Monthly report'),
           h('a', { class: 'btn btn-ghost', href: `#/team/${encodeURIComponent(p.id)}/work` }, icon('tasks', 18), 'Projects and tasks'))),
+      conflictsCard(p),
       notesCard(p),
       dayCard(data.day),
       myWeekCard(data.my_week, 'Their week'),
@@ -129,7 +133,7 @@ export function renderPerson(container, app, id) {
       try {
         const r = await api.enqueue('mgrSendNote', { user_id: p.id, text, kind: kind.get() }, `Note to ${p.name}`);
         if (r.queued) toast('Saved on this device. It will be sent when you\'re back online.');
-        else { data.notes.push(r.note); toast(`Sent. ${p.name.split(' ')[0]} sees it at the top of Today.`); draw(); }
+        else { typing = false; data.notes.push(r.note); toast(`Sent. ${p.name.split(' ')[0]} sees it at the top of Today.`); draw(); }
       } catch (e) {
         err.textContent = e.message;
       } finally {
@@ -195,10 +199,23 @@ export function renderPerson(container, app, id) {
         : h('p', { class: 'muted' }, 'No time logged.'));
   }
 
+  // ---- Set times outside the hours (1.20): stays until they are moved ----
+  function conflictsCard(p) {
+    const list = data.slot_conflicts || [];
+    if (!list.length) return null;
+    return h('section', { class: 'card slots-card', 'aria-label': 'Set times outside the hours' },
+      h('h2', { class: 'card-title' }, icon('alert', 18), ' Set times outside their hours'),
+      h('p', { class: 'small muted' }, `These have a time slot that doesn't fit ${p.name.split(' ')[0]}'s hours. This stays here until each one is moved.`),
+      h('ul', { class: 'plain-list' }, list.map((c) => {
+        const t = c.kind === 'task' ? data.tasks.find((x) => x.id === c.id) : null;
+        return h('li', { class: 'slot-item' }, h('span', null, h('strong', null, c.title), h('span', { class: 'muted small' }, ` · ${c.kind === 'repeat' ? 'Repeat' : 'Task'}: ${c.why}`)),
+          t ? h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => editTask(t) }, icon('edit', 16), 'Move it')
+            : h('a', { class: 'btn btn-ghost btn-small', href: '#/projects/all' }, 'Open in Projects'));
+      })));
+  }
+
   // ---- Open tasks ----
-  function tasksCard() {
-    const today = data.today;
-    const edit = (t) => editSheet(t, {
+  const editTask = (t) => editSheet(t, {
       people: data.people, action: 'mgrEditTask', manager: true,
       onDone: (nt) => {
         const i = data.tasks.findIndex((x) => x.id === t.id);
@@ -207,8 +224,11 @@ export function renderPerson(container, app, id) {
           else data.tasks[i] = nt;
         }
         draw();
+        if ((data.slot_conflicts || []).some((c) => c.id === t.id)) load(); // was it moved into the hours?
       }
     });
+  function tasksCard() {
+    const today = data.today, edit = editTask;
     return card(`Open tasks (${data.tasks.length})`, data.tasks.length
       ? h('ul', { class: 'task-list' }, data.tasks.map((t) => taskRow(t, today, { showPerson: false, onEdit: () => edit(t) })))
       : h('p', { class: 'muted' }, 'No open tasks.'));
@@ -242,7 +262,7 @@ export function renderPerson(container, app, id) {
     if (!list || !list.length) return;
     openSheet({
       title: 'Time slots outside the new hours',
-      body: [h('p', { class: 'small muted' }, `${p.name} has ${list.length === 1 ? 'one item' : `${list.length} items`} with a set time outside these hours. Move them in Tasks (Edit) or in their repeats.`),
+      body: [h('p', { class: 'small muted' }, `${p.name} has ${list.length === 1 ? 'one item' : `${list.length} items`} with a set time outside these hours. This stays on their page and on the Morning board until they are moved.`),
         h('ul', { class: 'plain-list' }, list.map((c) => h('li', null, h('strong', null, c.title), h('span', { class: 'muted small' }, ` · ${c.kind === 'repeat' ? 'Repeat' : 'Task'}: ${c.why}`))))],
       actions: [{ label: 'OK', kind: 'primary' }]
     });
@@ -315,6 +335,7 @@ export function renderPerson(container, app, id) {
               break_minutes: len.get(), working_days: days.get(), starts_on: from.value });
             p.hours = r.hours; p.hours_change = r.hours_change; p.day_hours = r.day_hours || p.day_hours;
             toast(r.hours_change ? `Saved. The new hours start on ${fmtDay(r.hours_change.from)}.` : 'Saved. The new hours start today.');
+            if (!r.hours_change) data.slot_conflicts = r.slot_conflicts || [];
             draw();
             showConflicts(p, r.slot_conflicts);
             return true;
@@ -452,5 +473,6 @@ export function renderPerson(container, app, id) {
       pick.el, box);
   }
 
+  if (data) draw();
   load();
 }
