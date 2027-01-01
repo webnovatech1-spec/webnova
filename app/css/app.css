@@ -250,6 +250,9 @@ textarea.input { resize: vertical; }
 #banners { position: sticky; top: 0; z-index: 40; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-size: 15px; font-weight: 500; }
 .banner-offline { background: var(--warn-bg); color: var(--warn-ink); }
+.banner-failed { background: var(--alarm-fill); color: #fff; }
+.banner-failed span { flex: 1; min-width: 0; }
+.banner .btn { flex: none; }
 .banner-update { background: #120b2e; color: #fff; justify-content: space-between; }
 .toast {
   position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
@@ -578,7 +581,8 @@ a.menu-item .pill { margin-left: auto; }
 .team-table th, .team-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .team-table thead th { font-size: 13px; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
 .team-table tbody tr:last-child > * { border-bottom: none; }
-.team-name { display: flex; flex-direction: column; gap: 2px; font-weight: 600; min-width: 150px; }
+.team-name { font-weight: 600; min-width: 150px; }
+.team-name > * { display: block; width: fit-content; }
 .team-name a { color: var(--ink); }
 .team-name .small { font-weight: 400; }
 .team-name .pill { margin-left: 0; align-self: flex-start; }
@@ -1300,6 +1304,61 @@ body::before { content: ''; position: fixed; z-index: -1; pointer-events: none; 
   body:has(.nova-corner.nova-with-fab) .fab svg { width: 22px; height: 22px; }
   body:has(.nova-corner.nova-with-fab) .main { padding-bottom: calc(var(--tabbar-h) + 150px + env(safe-area-inset-bottom)); }
 }
+
+/* ---- 1.20: Nova steps aside for buttons, one-line announcements, the day's summary ---- */
+.nova-corner { transition: transform .25s ease, opacity .25s ease; }
+.nova-corner.nova-dropping { transition: none; }
+.nova-corner.nova-aside { transform: translateX(calc(100% + 30px)); opacity: 0; pointer-events: none; }
+/* Morning board and Projects (1.20) */
+.wrap [tabindex='-1']:focus, .wrap-body:focus { outline: none; }
+.grid-idle { border-left-color: #f59e0b; }
+.grid-idle .grid-status, .team-status.grid-idle { color: var(--warn-ink); font-weight: 600; }
+.grid-task { display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.grid-task span { color: var(--ink-2); font-size: 13px; }
+.task-group > summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; list-style: none; min-height: 44px; }
+.task-group > summary::-webkit-details-marker { display: none; }
+.task-group > summary .task-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; }
+.task-group > summary > svg { flex: none; transition: transform .15s ease; }
+.task-group[open] > summary > svg { transform: rotate(90deg); }
+.task-group > .task-list { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line); }
+.more-options > div { margin-top: 10px; }
+.assign-who { margin: 0; }
+.slots-card { border-left: 4px solid #f59e0b; }
+.slots-card .card-title { display: flex; align-items: center; gap: 8px; }
+.slot-item { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 0; }
+/* The Team table turns into cards when it has less room than its nine columns need. */
+.team-wrap { container: teamwrap / inline-size; }
+@container teamwrap (max-width: 840px) {
+  .team-table thead { display: none; }
+  .team-table, .team-table tbody { display: block; width: 100%; }
+  .team-table tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px 12px; width: 100%; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .team-table tbody tr:last-child { border-bottom: none; }
+  .team-table th, .team-table td { border: none; padding: 0; }
+  .team-status { white-space: normal; }
+  .team-table .team-name { grid-column: 1 / -1; display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  .team-table td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-2); }
+}
+.ann-slim { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 14px; border: 0; background: none; color: var(--ink-2);
+  font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.ann-slim + .ann-slim, .ann + .ann-slim, .ann-slim + .ann { border-top: 1px solid var(--line); }
+.ann-slim svg { flex: none; }
+.ann-slim .cut { flex: 1; min-width: 0; }
+.now-warn { border-color: #f59e0b; }
+.now-since { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14.5px; }
+.now-since svg { flex: none; }
+.timer-bar-idle { border-color: #f59e0b; }
+.timer-bar-idle .timer-bar-btns { min-width: 0; max-width: 100%; }
+.timer-bar-idle .btn-primary { min-width: 0; max-width: 240px; }
+.slot-long { margin-top: -6px; }
+.slot-long:empty { display: none; }
+.wrap-done ul { margin: 6px 0 0; }
+.wrap-done li { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
+.wrap-done svg { flex: none; margin-top: 3px; color: var(--brand); }
+.sum-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sum-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 6px; border-radius: 12px; background: var(--panel-2); text-align: center; }
+.sum-item strong { font-size: 18px; }
+.sum-item span { font-size: 13px; color: var(--ink-2); }
+.sum-gap .btn { margin-top: 8px; }
 
 /* 1.13.3: hours change requests on the Me tab. */
 .hours-req { padding: 8px 0; border-bottom: 1px solid var(--line); }
