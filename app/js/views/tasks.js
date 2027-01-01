@@ -65,7 +65,7 @@ export function renderTasks(container, app, where) {
   const body = h('div', { class: 'stack' });
   // Group project: the messages between its people (1.16). Made once, so typing survives a redraw.
   let room = null;
-  const roomOf = (p) => ((p.people_names || []).length > 1 ? (room = room || projectRoom(p.id, { tasks: false })) : null);
+  const roomOf = (p) => (!p.whole_team && (p.people_names || []).length > 1 ? (room = room || projectRoom(p.id, { tasks: false })) : null);
   const assignBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
     if (!data) { toast('Still loading. Try again in a moment.'); return; }
     assignSheet({ people: data.people, projects: data.projects, projectId: view === 'project' ? where.id : '', action: 'mgrAssignTask', withNote: 'note',
@@ -254,13 +254,28 @@ export function assignSheet(opts) {
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off' });
   const picked = new Set(opts.assigneeId ? [opts.assigneeId] : []);
   const pickCount = h('p', { class: 'field-hint' });
-  const showCount = () => { pickCount.textContent = picked.size > 1 ? `${picked.size} people: each gets their own copy.` : ''; };
-  const who = h('div', { class: 'pick-list', role: 'group', 'aria-label': 'Assign to' }, opts.people.map((p) => {
-    const box = h('input', { type: 'checkbox', checked: picked.has(p.id) });
-    box.addEventListener('change', () => { if (box.checked) picked.add(p.id); else picked.delete(p.id); showCount(); onlyTheirs(); });
-    return h('label', { class: 'pick' }, box, h('span', null, p.name, h('span', { class: 'small muted' }, ` ${p.role_label}`)));
-  }));
+  // 1.17: "Whole team" ticks everyone. In a group project the copies are visible to the others, so say so.
+  const everyone = () => opts.people.length > 1 && picked.size === opts.people.length;
+  const showCount = () => {
+    const p = opts.projects.find((x) => x.id === project.get());
+    pickCount.textContent = picked.size < 2 ? '' : `${picked.size} people: each gets their own copy` + (p && p.group ? '. This is a group project, so they see each other\'s tasks in it.' : ' and sees only their own.');
+  };
+  const boxes = new Map();
+  const allBox = h('input', { type: 'checkbox' });
+  const sync = () => { boxes.forEach((b, id) => { b.checked = picked.has(id); }); allBox.checked = everyone(); onlyTheirs(); showCount(); };
+  allBox.addEventListener('change', () => { opts.people.forEach((p) => { if (allBox.checked) picked.add(p.id); else picked.delete(p.id); }); sync(); });
+  const who = h('div', { class: 'pick-list', role: 'group', 'aria-label': 'Assign to' },
+    opts.people.length > 1 ? h('label', { class: 'pick' }, allBox, h('span', null, h('strong', null, 'Whole team'), h('span', { class: 'small muted' }, ' everyone gets their own'))) : null,
+    opts.people.map((p) => {
+      const box = h('input', { type: 'checkbox', checked: picked.has(p.id) });
+      boxes.set(p.id, box);
+      box.addEventListener('change', () => { if (box.checked) picked.add(p.id); else picked.delete(p.id); sync(); });
+      return h('label', { class: 'pick' }, box, h('span', null, p.name, h('span', { class: 'small muted' }, ` ${p.role_label}`)));
+    }));
   const project = projectPicker(opts.projects, { preset: opts.projectId || '' });
+  project.select.addEventListener('change', showCount);
+  project.el.addEventListener('click', () => showCount()); // the quick buttons under it
+  const busy = h('p', { class: 'small muted', role: 'status' });
   // A project belongs to the people on it: offer only projects every ticked person is on.
   const onlyTheirs = () => {
     const ids = [...picked];
@@ -270,7 +285,7 @@ export function assignSheet(opts) {
   };
   // The manager can add a project right here, for the people ticked (assigners can't).
   const newProject = opts.action === 'mgrAssignTask'
-    ? quickProject((p) => { project.add(p); onlyTheirs(); project.select.value = p.id; toast(`Project "${p.name}" added.`); }, { people: () => [...picked] })
+    ? quickProject((p) => { project.add(p); onlyTheirs(); project.select.value = p.id; showCount(); toast(`Project "${p.name}" added.`); }, { people: () => (everyone() ? 'team' : [...picked]) })
     : null;
   onlyTheirs();
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });
@@ -285,7 +300,7 @@ export function assignSheet(opts) {
     title: 'Assign a task',
     body: [field('Task', title), field('Assign to', who), pickCount, project.el, newProject,
       ...when.el, dueField, est.el, prio.el,
-      field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.'), err],
+      field('Note to the person (optional)', note, opts.withNote === 'task' ? 'They see it on the task.' : 'It goes into your notes with them.'), err, busy],
     actions: [
       { label: 'Cancel' },
       {
@@ -306,6 +321,7 @@ export function assignSheet(opts) {
           let ok = 0, queued = 0;
           const warnings = [];
           for (const id of ids) {
+            if (ids.length > 1) busy.textContent = `Assigning ${ok + 1} of ${ids.length}…`;
             try {
               if (every !== 'no') {
                 const r = await api.send('mgrSaveRepeat', { title: t, assignee_id: id, project_id: project.get(), estimate_h: repEst,
@@ -322,7 +338,12 @@ export function assignSheet(opts) {
               }
               ok++;
             } catch (e) {
-              err.textContent = ok ? `Assigned to ${ok} of ${ids.length}. Then: ${e.message}` : e.message;
+              // The ones who have it are unticked, so pressing Assign again never gives them a second copy.
+              busy.textContent = '';
+              const chosen = project.get();
+              ids.slice(0, ok).forEach((x) => picked.delete(x));
+              sync(); project.select.value = chosen; showCount();
+              err.textContent = ok ? `Assigned to ${ok} of ${ids.length}; the people still ticked don't have it yet. ${e.message}` : e.message;
               return false;
             }
           }
