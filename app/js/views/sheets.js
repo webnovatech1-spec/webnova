@@ -22,7 +22,7 @@ import { h, openSheet, field, chips, toast, icon, confirmDialog } from '../ui.js
 import { getDay, act, startBlock, startPair, stopTimer, loadDay } from '../day.js';
 import { serverNow, read } from '../api.js';
 import { dateKey, addDaysKey, fmtDay, fmtDate, fmtTime, fmtHours, hhmmOf, workTimeIso } from '../fmt.js';
-import { projectPicker, whenControls, quickProject, estimatePicker, hoursPicker } from '../projects.js';
+import { projectPicker, whenControls, quickProject, estimatePicker, hoursPicker, NO_PROJECT } from '../projects.js';
 
 export const PRESETS = [0.5, 1, 2, 4, 8];
 const PRESET_OPTIONS = PRESETS.map((v) => ({ key: v, label: fmtHours(v) }));
@@ -224,7 +224,7 @@ export function addTaskSheet(app, prefill = {}) {
   if (!d) return;
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', autocomplete: 'off', value: prefill.title || '' });
   // Starts on the last project used on this device; most-used projects are one tap away.
-  const project = projectPicker(d.projects, { preset: prefill.project_id, hint: (d.projects || []).length ? null : 'No projects yet. Add one below, or ask your manager to add you to one.' });
+  const project = projectPicker(d.projects, { preset: prefill.project_id, hint: (d.projects || []).length ? null : 'You have no projects yet. A short task doesn\'t need one.' });
   // Members can start a project too; it waits for approval (Approvals.gs).
   const newProject = quickProject((p) => { project.add(p); d.projects = [...(d.projects || []), p]; toast(`Project "${p.name}" sent for approval. You can add tasks to it now.`); }, { member: true });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()) });
@@ -252,7 +252,7 @@ export function addTaskSheet(app, prefill = {}) {
           err.textContent = '';
           const t = title.value.trim();
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
-          if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
+          if (!project.get()) { err.textContent = 'Please choose a project, or tap No project.'; return false; }
           const w = when.get();
           if (w.error) { err.textContent = w.error; return false; }
           if (est.check()) { err.textContent = est.check(); return false; }

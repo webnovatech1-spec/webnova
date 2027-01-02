@@ -5,6 +5,9 @@
  *    messages between them. Used on the member's project page
  *    (#/tasks/<project id>, opened from My projects) and, without the task
  *    list, on the manager's project page (tasks.js has its own list).
+ *    1.21: the group leader (and the manager) also sees how each person is
+ *    doing and what waits for approval; the leader gives out, changes,
+ *    approves and cancels tasks here (the manager has the task list).
  *  - renderProjectPage(): the member's page around it.
  *  - refreshNews() / hasNews(): the "New messages" label on My projects.
  *    What was already seen is remembered on this device only.
@@ -14,9 +17,11 @@
  */
 import * as api from '../api.js';
 import { store } from '../store.js';
-import { h, mount, card, empty, icon, toast, confirmDialog } from '../ui.js';
+import { h, mount, card, empty, icon, toast, confirmDialog, openSheet, field } from '../ui.js';
 import { pageHeader } from './shell.js';
-import { fmtDay, fmtDate, fmtTime, dateKey } from '../fmt.js';
+import { assignSheet, editSheet } from './tasks.js';
+import { slotText, stepsText } from '../projects.js';
+import { fmtDay, fmtDate, fmtTime, fmtHours, dateKey } from '../fmt.js';
 
 const SEEN = 'projSeen';       // { projectId: time of the newest message seen }
 const STATUS = { open: 'To do', in_progress: 'In progress', blocked: 'Blocked', done: 'Done' };
@@ -46,7 +51,7 @@ export function renderProjectPage(container, id) {
   const back = h('a', { class: 'btn btn-ghost btn-small back-link', href: '#/tasks' }, icon('back', 16), 'My tasks');
   mount(container, back, head, projectRoom(id, { onLoad: (d) => {
     const p = d.project;
-    mount(head, pageHeader(p.name, [p.client, p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', d.group ? 'Group project' : '', p.archived ? 'Archived' : ''].filter(Boolean).join(' · ')));
+    mount(head, pageHeader(p.name, [p.client, p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', d.group ? (d.leader_name ? `Group project, led by ${d.leader_name}` : 'Group project') : '', p.archived ? 'Archived' : ''].filter(Boolean).join(' · ')));
   } }));
 }
 
@@ -84,8 +89,9 @@ export function projectRoom(id, { tasks = true, onLoad = null } = {}) {
     const p = data.project;
     const people = data.people.map((x) => (x.me ? `${x.name} (you)` : x.name));
     const open = data.tasks.filter((t) => t.status !== 'done'), done = data.tasks.filter((t) => t.status === 'done');
-    // The manager's page already names the people in its overview.
-    mount(top, data.group && tasks ? card(`On this project (${people.length})`, h('div', { class: 'room-people' }, people.map((n) => h('span', { class: 'pill' }, n)))) : null);
+    const leading = data.leads && data.group && !p.archived && !p.pending; // the leader, or the manager
+    mount(top, leading ? [leadCard(tasks), waitCard()]
+      : data.group && tasks ? card(`On this project (${people.length})`, h('div', { class: 'room-people' }, people.map((n, i) => h('span', { class: 'pill' + (data.people[i].leader ? ' pill-accent' : '') }, data.people[i].leader ? `${n}, leader` : n)))) : null);
     top.hidden = !top.children.length;
     mount(work, tasks ? card(`Tasks (${open.length} open)`, open.length ? h('ul', { class: 'task-list' }, open.sort(byDue).map(row)) : h('p', { class: 'muted' }, 'No open tasks in this project.'),
         done.length ? h('details', { class: 'room-done' }, h('summary', null, `Done in the last 30 days (${done.length})`),
@@ -101,12 +107,58 @@ export function projectRoom(id, { tasks = true, onLoad = null } = {}) {
     drawPosts();
   };
 
+  // ---- 1.21: the group leader ----
+  /** How each person is doing in this project; the leader also gets "Assign a task". */
+  const leadCard = (mine) => {
+    const assign = mine ? h('button', { type: 'button', class: 'btn btn-primary', onclick: () => assignSheet({
+      people: data.people.map((x) => ({ id: x.id, name: x.me ? `${x.name} (you)` : x.name, role_label: x.role_label })), projects: [], projectId: id, leader: true,
+      action: 'leadAssign', withNote: 'task', onDone: () => load() }) }, icon('plus', 18), 'Assign a task') : null;
+    return card(mine ? 'You lead this project' : 'How the group is doing',
+      mine ? h('p', { class: 'small muted' }, 'Give out tasks and follow them here. Your manager sees everything too.') : null,
+      h('ul', { class: 'lead-people' }, data.people.map((x) => {
+        const list = data.tasks.filter((t) => t.assignee_id === x.id), open = list.filter((t) => t.status !== 'done');
+        const late = open.filter((t) => t.overdue).length, blocked = open.filter((t) => t.status === 'blocked').length, done = list.length - open.length;
+        return h('li', null,
+          h('p', { class: 'lead-name' }, h('strong', null, x.me ? `${x.name} (you)` : x.name), x.leader ? h('span', { class: 'pill pill-accent' }, 'Leader') : null,
+            late ? h('span', { class: 'pill pill-alert' }, `${late} overdue`) : null, blocked ? h('span', { class: 'pill pill-alert' }, `${blocked} blocked`) : null),
+          h('p', { class: 'small muted' }, list.length ? `${done} of ${list.length} done · ${fmtHours(Math.round(list.reduce((s, t) => s + (t.hours || 0), 0) * 10) / 10)} spent` : 'No tasks yet'),
+          list.length ? h('span', { class: 'wtask-bar', 'aria-hidden': 'true' }, h('span', { style: { width: `${Math.round(done / list.length * 100)}%` } })) : null);
+      })), assign);
+  };
+
+  const decide = async (t, yes, reason = '') => {
+    data.waiting = data.waiting.filter((x) => x !== t);
+    draw();
+    try { await api.send('leadEdit', { task_id: t.id, decision: yes ? 'approve' : 'decline', reason }); toast(yes ? 'Approved.' : 'Declined. They see your reason.'); }
+    catch (e) { toast(e.message, 'error'); }
+    load();
+  };
+  const declineSheet = (t) => {
+    const why = h('textarea', { class: 'input', rows: '3', maxlength: '300' });
+    openSheet({ title: `Decline "${t.title}"?`, body: [field('Reason (optional)', why, 'They see this on the task.')],
+      actions: [{ label: 'Cancel' }, { label: 'Decline', kind: 'primary', onClick: () => { decide(t, false, why.value.trim()); return true; } }] });
+  };
+  const waitCard = () => (!(data.waiting || []).length ? null : card(`Waiting for approval (${data.waiting.length})`, h('ul', { class: 'needs' }, data.waiting.map((t) => h('li', { class: 'need' },
+    h('p', null, h('strong', null, t.title)),
+    h('p', { class: 'need-detail' }, [t.added_by ? `${t.added_by} → ${t.assignee_name}` : t.assignee_name, t.due_date ? `Due ${fmtDay(t.due_date)}` : '', timeText(t) || 'No estimate'].filter(Boolean).join(' · ')),
+    t.can_decide ? h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn btn-primary btn-small', onclick: () => decide(t, true) }, 'Approve'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-small', onclick: () => declineSheet(t) }, 'Decline'))
+      : h('p', { class: 'small muted' }, 'Your manager decides on this one.'))))));
+  const timeText = (t) => [t.time_from ? slotText(t.time_from, t.time_to) : '', t.daily_h ? `About ${fmtHours(t.daily_h)} a day` : t.estimate_h ? `Estimate ${fmtHours(t.estimate_h)}` : ''].filter(Boolean).join(' · ');
+  /** For the leader: time spent against the estimate, and the steps. */
+  const followText = (t) => (data.leads ? [t.status === 'done' ? (t.hours ? `${fmtHours(t.hours)} spent` : '')
+    : t.hours ? `${fmtHours(t.hours)}${t.estimate_h ? ` of ${fmtHours(t.estimate_h)}` : ''} spent` : timeText(t), stepsText(t.steps)] : []);
+  const edit = (t) => editSheet(t, { people: data.people, projects: [], action: 'leadEdit', leader: true, onDone: () => load() });
+
   const byDue = (a, b) => ((a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1);
   const row = (t) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
     h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
       h('p', { class: 'task-meta' }, [t.mine ? 'You' : t.person_name, t.status === 'done' ? (t.done_date ? `Done ${fmtDay(t.done_date)}` : 'Done')
-        : t.due_date ? (t.overdue ? `Overdue, was due ${fmtDay(t.due_date)}` : `Due ${fmtDay(t.due_date)}`) : ''].filter(Boolean).join(' · '))),
-    h('div', { class: 'task-pills' }, h('span', { class: 'pill' + (t.status === 'blocked' ? ' pill-alert' : t.status === 'in_progress' ? ' pill-accent' : t.status === 'done' ? ' pill-muted' : '') }, STATUS[t.status] || t.status))));
+        : t.due_date ? (t.overdue ? `Overdue, was due ${fmtDay(t.due_date)}` : `Due ${fmtDay(t.due_date)}`) : '', ...followText(t)].filter(Boolean).join(' · '))),
+    h('div', { class: 'task-pills' }, t.priority === 'urgent' && t.status !== 'done' ? h('span', { class: 'pill pill-alert' }, 'Urgent') : t.priority === 'high' && t.status !== 'done' ? h('span', { class: 'pill pill-warn' }, 'High') : null,
+      h('span', { class: 'pill' + (t.status === 'blocked' ? ' pill-alert' : t.status === 'in_progress' ? ' pill-accent' : t.status === 'done' ? ' pill-muted' : '') }, STATUS[t.status] || t.status),
+      data.leads && t.can_edit && t.status !== 'done' ? h('button', { type: 'button', class: 'btn btn-ghost btn-small', 'aria-label': `Edit "${t.title}"`, onclick: () => edit(t) }, icon('edit', 16), 'Edit') : null)));
 
   const load = async () => {
     const before = data ? null : api.lastRead('projectSpace', { project_id: id }); // opened before in this visit: shown at once

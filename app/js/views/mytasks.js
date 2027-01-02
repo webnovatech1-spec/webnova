@@ -32,7 +32,7 @@ import { serverNow } from '../api.js';
 import { getDay, setDay, loadDay, act, dayEvents, planHours, keepSteps } from '../day.js';
 import { startTask } from './today.js';
 import { repeatSheet } from './tasks.js';
-import { slotText, projectPicker, quickProject, whenControls, hoursPicker, dailyText, PROJECT_TYPES, typeLabel, stepsButton } from '../projects.js';
+import { slotText, projectPicker, quickProject, whenControls, hoursPicker, dailyText, PROJECT_TYPES, typeLabel, stepsButton, NO_PROJECT } from '../projects.js';
 import { addTaskSheet } from './sheets.js';
 import { refreshNews, hasNews } from './teamwork.js';
 
@@ -121,7 +121,7 @@ function sections(d) {
         // Their own new task: changed at once (it is being approved anyway). One from a teammate: not until approved.
         t.source === 'self' ? editButton(() => editTaskSheet(t), t.title) : null)))),
     ...(d.repeats_pending || []).map((r) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
-      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title), h('p', { class: 'task-meta' }, [r.project_name, r.label].join(' · '))),
+      h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, r.title), h('p', { class: 'task-meta' }, [r.project_name, r.label].filter(Boolean).join(' · '))),
       h('div', { class: 'task-pills' }, h('span', { class: 'pill pill-warn' }, 'Repeat waiting for approval'))))),
     ...declined.map((t) => h('li', { class: 'task' }, h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title), h('p', { class: 'task-meta' }, t.project_name || ''),
@@ -179,9 +179,9 @@ function sections(d) {
 
 /** On a finished task: Add task, filled in with its title, project and time (when the project is still theirs). */
 function addAgainButton(d, t) {
-  if (!(d.projects || []).some((p) => p.id === t.project_id)) return null;
+  if (t.project_id && !(d.projects || []).some((p) => p.id === t.project_id)) return null;
   return h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': `Add "${t.title}" again`,
-    onclick: () => addTaskSheet(null, { title: t.title, project_id: t.project_id, estimate_h: t.estimate_h, daily_h: t.daily_h }) }, icon('plus', 16), 'Add again');
+    onclick: () => addTaskSheet(null, { title: t.title, project_id: t.project_id || NO_PROJECT, estimate_h: t.estimate_h, daily_h: t.daily_h }) }, icon('plus', 16), 'Add again');
 }
 
 // ---- Asking for a change (1.13.4, Edits.gs) -------------------------------------------------------
@@ -227,7 +227,7 @@ function editTaskSheet(t) {
   const d = getDay() || {};
   const own = t.status === 'pending';
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', value: t.title });
-  const project = projectPicker(d.projects, { preset: t.project_id });
+  const project = projectPicker(d.projects, { preset: t.project_id || NO_PROJECT });
   const due = h('input', { class: 'input', type: 'date', min: dateKey(serverNow()), value: t.due_date || '' });
   const when = whenControls({ value: { time_from: t.time_from, time_to: t.time_to } });
   const hrs = hoursPicker({ estimate: t.estimate_h, daily: t.daily_h, notSure: !t.daily_h && (t.estimate_h === null || t.estimate_h === undefined) ? 'on' : false });
@@ -270,7 +270,7 @@ function projectsCard(d) {
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, p.name),
         h('p', { class: 'task-meta' }, [p.client, typeLabel(p.type), p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
           p.daily_h ? `About ${fmtHours(p.daily_h)} a day` : ''].filter(Boolean).join(' · ')),
-        (p.team || []).length ? h('p', { class: 'task-meta' }, h('span', { class: 'pill' }, 'Group project'), ` With ${p.team.join(', ')}`) : null,
+        (p.team || []).length ? h('p', { class: 'task-meta' }, h('span', { class: 'pill' + (p.i_lead ? ' pill-accent' : '') }, p.i_lead ? 'You lead this' : 'Group project'), ` With ${p.team.join(', ')}` + (p.leader && !p.i_lead ? `. Led by ${p.leader}` : '')) : null,
         editState(d, 'project', p.id)),
       h('div', { class: 'task-pills' }, p.pending ? h('span', { class: 'pill pill-warn' }, 'Waiting for approval') : null,
         hasNews(p.id) ? h('span', { class: 'pill pill-accent' }, 'New messages') : null,

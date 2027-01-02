@@ -29,8 +29,10 @@
  *    tap it to see each person. The Assign form shows only what is always
  *    needed; time slot, repeat, priority and note are under "More options".
  *
+ *  - 1.21: a task can have no project ("No project" in the form and the filter).
+ *
  * Also exports the shared pieces (assignSheet, editSheet, taskRow) used by
- * the members' Assign tab (assign.js).
+ * the members' Assign tab (assign.js) and the group leader (teamwork.js).
  * Shows the last-known data at once, then refreshes from the server.
  */
 import * as api from '../api.js';
@@ -39,7 +41,7 @@ import { h, mount, card, empty, toast, icon, openSheet, field, chips, confirmDia
 import { pageHeader } from './shell.js';
 import { dateKey, fmtDay, fmtHours } from '../fmt.js';
 import { projectRoom } from './teamwork.js';
-import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText, estimatePicker, hoursPicker, stepsText, stepsEditor } from '../projects.js';
+import { projectPicker, quickProject, projectList, projectSheet, mergeProject, whenControls, slotText, estimatePicker, hoursPicker, stepsText, stepsEditor, NO_PROJECT } from '../projects.js';
 
 const CACHE_KEY = 'cache:mgrTasks';
 const SETTINGS_KEY = 'cache:mgrSettings'; // shared with Settings (admin.js)
@@ -132,6 +134,7 @@ export function renderTasks(container, app, where) {
       .sort((a, b) => a[1].localeCompare(b[1]));
     const projects = [...new Map([...data.tasks.map((t) => [t.project_id, t.project_name]), ...(data.projects || []).map((x) => [x.id, x.name])]).entries()]
       .filter((x) => x[1]).sort((a, b) => a[1].localeCompare(b[1]));
+    projects.unshift([NO_PROJECT, 'No project']);
     const sel = (label, value, options, key) => {
       const s = h('select', { class: 'input', 'aria-label': label, onchange: () => { f[key] = s.value; draw(); } },
         h('option', { value: '' }, label), options.map(([id, name]) => h('option', { value: id, selected: id === value }, name)));
@@ -169,7 +172,7 @@ export function renderTasks(container, app, where) {
     };
     const drawList = () => {
       const q = f.q.trim().toLowerCase();
-      const list = pool.filter((t) => (!f.person || t.assignee_id === f.person) && (project || !f.project || t.project_id === f.project) && matches(t, f.status, today)
+      const list = pool.filter((t) => (!f.person || t.assignee_id === f.person) && (project || !f.project || (t.project_id || NO_PROJECT) === f.project) && matches(t, f.status, today)
         && (!q || `${t.title} ${t.assignee_name} ${t.project_name}`.toLowerCase().includes(q)))
         .sort(byDue);
       mount(listCard, card(null, list.length
@@ -276,6 +279,7 @@ export function taskRow(t, today, opts) {
  * The assign form. opts: { people, projects, action, withNote, assigneeId and projectId (optional: chosen already),
  *   repeat (manager: offer "Repeat"), onDone(task, …one per person), onRepeat(repeat) }
  * Tick one or more people: each gets their own copy of the task.
+ * leader (1.21): a group leader gives tasks on their own project (projectId); there is no project to choose.
  * withNote: 'note' (the manager's note goes to the person's notes) or 'task'
  * (an assigner's note is kept on the task).
  */
@@ -287,15 +291,15 @@ export function assignSheet(opts) {
   // 1.17: "Whole team" ticks everyone. In a group project the copies are visible to the others, so say so.
   const everyone = () => opts.people.length > 1 && picked.size === opts.people.length;
   const showCount = () => {
-    const p = opts.projects.find((x) => x.id === project.get());
+    const p = opts.leader ? { group: true } : opts.projects.find((x) => x.id === project.get());
     pickCount.textContent = picked.size < 2 ? '' : `${picked.size} people: each gets their own copy` + (p && p.group ? '. This is a group project, so they see each other\'s tasks in it.' : ' and sees only their own.');
   };
   const boxes = new Map();
   const allBox = h('input', { type: 'checkbox' });
-  const sync = () => { boxes.forEach((b, id) => { b.checked = picked.has(id); }); allBox.checked = everyone(); onlyTheirs(); showCount(); };
+  const sync = () => { boxes.forEach((b, id) => { b.checked = picked.has(id); }); allBox.checked = everyone(); onlyTheirs(); showCount(); if (newProject) newProject.refresh(); };
   allBox.addEventListener('change', () => { opts.people.forEach((p) => { if (allBox.checked) picked.add(p.id); else picked.delete(p.id); }); sync(); });
   const who = h('div', { class: 'pick-list', role: 'group', 'aria-label': 'Assign to' },
-    opts.people.length > 1 ? h('label', { class: 'pick' }, allBox, h('span', null, h('strong', null, 'Whole team'), h('span', { class: 'small muted' }, ' everyone gets their own'))) : null,
+    opts.people.length > 1 ? h('label', { class: 'pick' }, allBox, h('span', null, h('strong', null, opts.leader ? 'Everyone on it' : 'Whole team'), h('span', { class: 'small muted' }, ' everyone gets their own'))) : null,
     opts.people.map((p) => {
       const box = h('input', { type: 'checkbox', checked: picked.has(p.id) });
       boxes.set(p.id, box);
@@ -307,9 +311,11 @@ export function assignSheet(opts) {
   const whoField = field('Assign to', who);
   const whoLine = chosen ? h('p', { class: 'assign-who' }, 'For ', h('strong', null, chosen.name), ' ', h('button', { type: 'button', class: 'btn-link small', onclick: () => { whoLine.hidden = true; whoField.hidden = false; } }, 'Change')) : null;
   if (chosen) whoField.hidden = true;
-  const project = projectPicker(opts.projects, { preset: opts.projectId || '' });
-  project.select.addEventListener('change', showCount);
-  project.el.addEventListener('click', () => showCount()); // the quick buttons under it
+  const project = opts.leader ? { el: null, get: () => opts.projectId, set() {}, filter() {}, remember() {} } : projectPicker(opts.projects, { preset: opts.projectId || '' });
+  if (project.el) {
+    project.select.addEventListener('change', showCount);
+    project.el.addEventListener('click', () => showCount()); // the quick buttons under it
+  }
   const busy = h('p', { class: 'small muted', role: 'status' });
   // A project belongs to the people on it: offer only projects every ticked person is on.
   const onlyTheirs = () => {
@@ -320,7 +326,7 @@ export function assignSheet(opts) {
   };
   // The manager can add a project right here, for the people ticked (assigners can't).
   const newProject = opts.action === 'mgrAssignTask'
-    ? quickProject((p) => { project.add(p); onlyTheirs(); project.select.value = p.id; showCount(); toast(`Project "${p.name}" added.`); }, { people: () => (everyone() ? 'team' : [...picked]) })
+    ? quickProject((p) => { project.add(p); onlyTheirs(); project.set(p.id); showCount(); toast(`Project "${p.name}" added.`); }, { people: () => (everyone() ? 'team' : [...picked]), names: opts.people })
     : null;
   onlyTheirs();
   const due = h('input', { class: 'input', type: 'date', min: dateKey(api.serverNow()) });
@@ -346,7 +352,7 @@ export function assignSheet(opts) {
           const w = when.get(), every = w.every;
           if (!t) { err.textContent = 'Please write a short task title.'; return false; }
           if (!picked.size) { err.textContent = 'Please tick who the task is for.'; return false; }
-          if (!project.get()) { err.textContent = 'Please choose a project.'; return false; }
+          if (!project.get()) { err.textContent = 'Please choose a project, or tap No project.'; return false; }
           if (w.error) { more.open = true; err.textContent = w.error; return false; }
           if (est.check()) { err.textContent = est.check(); return false; }
           const hrs = est.get();
@@ -357,7 +363,7 @@ export function assignSheet(opts) {
           let ok = 0, queued = 0;
           const warnings = [];
           // The manager's task for several people goes in one step (1.20): everyone gets it, or nobody.
-          const batch = every === 'no' && opts.action === 'mgrAssignTask' ? [ids] : ids.map((x) => [x]);
+          const batch = every === 'no' && (opts.action === 'mgrAssignTask' || opts.leader) ? [ids] : ids.map((x) => [x]);
           for (const set of batch) {
             const id = set[0];
             if (ids.length > 1) busy.textContent = set.length > 1 ? `Assigning to ${set.length} people…` : `Assigning ${ok + 1} of ${ids.length}…`;
@@ -381,7 +387,7 @@ export function assignSheet(opts) {
               busy.textContent = '';
               const chosen = project.get();
               ids.slice(0, ok).forEach((x) => picked.delete(x));
-              sync(); project.select.value = chosen; showCount();
+              sync(); project.set(chosen); showCount();
               err.textContent = ok ? `Assigned to ${ok} of ${ids.length}; the people still ticked don't have it yet. ${e.message}` : e.message;
               return false;
             }
@@ -399,7 +405,8 @@ export function assignSheet(opts) {
   });
 }
 /**
- * Edit an open task. opts: { people, action, manager, onDone(task) }
+ * Edit an open task. opts: { people, action, manager, leader, onDone(task) }
+ * leader (1.21): a group leader can also hand it to someone else on the project and change its time slot.
  * The manager can reassign, change a locked estimate and add a note; an
  * assigner can change the title, and the estimate until work starts.
  */
@@ -414,11 +421,11 @@ export function editSheet(t, opts) {
   // Move it only to someone on the task's project (a project belongs to the people on it).
   const proj = (opts.projects || []).find((p) => p.id === t.project_id);
   const movable = proj && proj.members ? opts.people.filter((p) => proj.members.includes(p.id) || p.id === t.assignee_id) : opts.people;
-  const who = opts.manager ? h('select', { class: 'input' },
+  const who = opts.manager || opts.leader ? h('select', { class: 'input' },
     (t.assignee_active ? [] : [h('option', { value: t.assignee_id, selected: true }, `${t.assignee_name} (deactivated)`)]),
     movable.map((p) => h('option', { value: p.id, selected: p.id === t.assignee_id }, `${p.name} (${p.role_label})`))) : null;
   const note = opts.manager ? h('textarea', { class: 'input', rows: '2', maxlength: '500' }) : null;
-  const when = opts.manager ? whenControls({ value: { time_from: t.time_from, time_to: t.time_to } }) : null; // 1.20: move its set time here
+  const when = opts.manager || opts.leader ? whenControls({ value: { time_from: t.time_from, time_to: t.time_to } }) : null; // 1.20: move its set time here
   const err = h('p', { class: 'form-error', role: 'alert' });
   const send = async (payload, label) => {
     try {
@@ -433,7 +440,7 @@ export function editSheet(t, opts) {
   };
   const sheet = openSheet({
     title: `Edit "${t.title}"`,
-    body: [title ? field('Task', title) : null, who ? field('Assigned to', who, proj && proj.members ? 'Only people on this project. Add more in Projects, Edit.' : null) : null, field('Due date', due), ...(when ? when.el : []), prio.el,
+    body: [title ? field('Task', title) : null, who ? field('Assigned to', who, opts.leader ? 'Only people on this project.' : proj && proj.members ? 'Only people on this project. Add more in Projects, Edit.' : null) : null, field('Due date', due), ...(when ? when.el : []), prio.el,
       est ? est.el : h('p', { class: 'small muted' }, `Estimate ${fmtHours(t.estimate_h)}: locked because work has started.`), lockedNote,
       note ? field('Note to the assignee (optional)', note, 'It goes into your notes with them.') : null,
       // 1.13.4: the manager can see and change the task's steps (saved at once, apart from Save).
@@ -483,10 +490,9 @@ export function editSheet(t, opts) {
  */
 export function repeatSheet(r, opts) {
   const title = h('input', { class: 'input', type: 'text', maxlength: '120', value: r.title });
-  const project = projectPicker(opts.projects, { preset: r.project_id });
+  const project = projectPicker(opts.projects, { preset: r.project_id || NO_PROJECT });
   // Only the person's own projects (members' lists already hold only their own).
   project.filter((p) => !p.members || p.members.includes(r.assignee_id), 'No projects for this person');
-  if (!project.get()) project.select.value = r.project_id;
   const when = whenControls({ repeat: true, value: { every: r.every, days: r.days || [], time_from: r.time_from, time_to: r.time_to } });
   const est = estimatePicker({ label: 'Estimate', value: r.estimate_h === '' || r.estimate_h === undefined ? null : r.estimate_h });
   const prio = opts.action === 'mgrSaveRepeat' ? chips({ label: 'Priority', options: PRIO_OPTIONS, value: r.priority || 'normal' }) : null;
@@ -505,6 +511,7 @@ export function repeatSheet(r, opts) {
         if (w.every === 'no') { err.textContent = 'To stop repeating, use Stop instead.'; return false; }
         if (est.check()) { err.textContent = est.check(); return false; }
         if (est.get() === null && !w.time_from) { err.textContent = 'Please choose an estimate or a time slot.'; return false; }
+        if (!project.get()) { err.textContent = 'Please choose a project, or tap No project.'; return false; }
         try {
           const res = await api.send(opts.action, { edit: r.id, title: title.value.trim(), project_id: project.get(),
             estimate_h: est.get() === null ? '' : est.get(), priority: prio ? prio.get() : 'normal',

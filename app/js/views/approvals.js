@@ -73,7 +73,7 @@ export function approvalsCard({ board = false, data: given = null, onLeft = null
     h('p', null, h('strong', null, t.title)),
     h('p', { class: 'need-detail' }, [
       t.added_by ? `${t.added_by} → ${t.person_name}` : t.person_name,
-      t.project_name + (t.project_pending ? ' (new project)' : ''),
+      (t.project_name || 'No project') + (t.project_pending ? ' (new project)' : ''),
       t.due_date ? `Due ${fmtDay(t.due_date)}` : '',
       t.time_from ? slotText(t.time_from, t.time_to) : '',
       t.daily_h ? `About ${fmtHours(t.daily_h)} a day` : t.estimate_h !== null ? `Estimate ${fmtHours(t.estimate_h)}` : 'No estimate'
@@ -82,7 +82,7 @@ export function approvalsCard({ board = false, data: given = null, onLeft = null
 
   const projectItem = (p) => h('li', { class: 'need' },
     h('p', null, h('strong', null, p.name), ' ', h('span', { class: 'pill' }, typeLabel(p.type))),
-    h('p', { class: 'need-detail' }, [`New project from ${p.person_name}`, p.team && p.team.length ? `Group project with ${p.team.join(', ')}` : '', p.client ? `Client: ${p.client}` : '', p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
+    h('p', { class: 'need-detail' }, [`New project from ${p.person_name}`, p.team && p.team.length ? `Group project with ${p.team.join(', ')}` : '', p.leader ? `Led by ${p.leader}` : '', p.client ? `Client: ${p.client}` : '', p.due_date ? `Deadline ${fmtDay(p.due_date)}` : '', p.budget_h ? `Budget ${fmtHours(p.budget_h)}` : '',
       p.daily_h ? `About ${fmtHours(p.daily_h)} a day` : ''].filter(Boolean).join(' · ')),
     buttons(p, p.name));
 
@@ -96,7 +96,7 @@ export function approvalsCard({ board = false, data: given = null, onLeft = null
 
   const repeatItem = (r) => h('li', { class: 'need' },
     h('p', null, h('strong', null, r.title), ' ', h('span', { class: 'pill' }, 'Repeating')),
-    h('p', { class: 'need-detail' }, [r.assignee_name, r.project_name, r.label, `Estimate ${fmtHours(r.estimate_h)}`].join(' · ')),
+    h('p', { class: 'need-detail' }, [r.assignee_name, r.project_name || 'No project', r.label, `Estimate ${fmtHours(r.estimate_h)}`].join(' · ')),
     buttons(r, r.title));
 
   // Hours change request (manager only; the server never sends these to the deputy).

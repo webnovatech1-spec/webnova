@@ -37,7 +37,7 @@ import { h, mount, card, empty, icon, toast, chips, openSheet } from '../ui.js';
 import { fmtHHMM, fmtTime, greeting, fmtDuration, fmtDay, fmtElapsed, fmtHours, fmtMoney, dateKey, addDaysKey } from '../fmt.js';
 import { serverNow } from '../api.js';
 import { store } from '../store.js';
-import { slotText, dailyText, stepsButton } from '../projects.js';
+import { slotText, dailyText, stepsButton, NO_PROJECT } from '../projects.js';
 import { getDay, loadDay, act, dayEvents, blockMinutes, startBlock, startPair, stopTimer, stopOne, finishTask, stillWorking, nova, hasHours, planHours, keepSteps, idleInfo, nextTasks } from '../day.js';
 import { addTaskSheet, blockSheet, leaveSheet, switchSheet, splitPicker, fixTimerSheet, ideaSheet, shoutoutSheet, blockerSheet, notesSheet, noteBubble, PRESETS, TYPE_LABEL, TYPE_ICON } from './sheets.js';
 import { wrapMode, confirmCard, gapsCard, restoreWrap } from './wrapup.js';
@@ -222,7 +222,7 @@ function pickTask(title, intro, closeLabel, skipId = '') {
 }
 
 const helpItems = (t, app) => [
-  ['tasks', 'Make it smaller', 'Too big for one day? Add the next part as its own task, so you can finish this one.', () => addTaskSheet(app, { title: `${t.title} (part 2)`.slice(0, 120), project_id: t.project_id })],
+  ['tasks', 'Make it smaller', 'Too big for one day? Add the next part as its own task, so you can finish this one.', () => addTaskSheet(app, { title: `${t.title} (part 2)`.slice(0, 120), project_id: t.project_id || NO_PROJECT })],
   ['note', 'Ask your manager', 'Send a private note saying what you need.', () => notesSheet({ prefill: `I need help with "${t.title}". ` })],
   ['flag', 'I\'m blocked', 'You\'re waiting for a client, access or a teammate. Your manager sees it.', () => blockerSheet(t)]
 ];
@@ -359,7 +359,7 @@ function planItem(t, d, app) {
 /** A line of last week's "My plan for next week": choose a project, or "Not needed". */
 function draftItem(t, d) {
   const sel = h('select', { class: 'input', 'data-key': 'proj-' + t.id, 'aria-label': `Project for "${t.title}"` },
-    h('option', { value: '' }, 'Choose a project'),
+    h('option', { value: '' }, 'Choose a project'), h('option', { value: NO_PROJECT }, 'No project'),
     (d.projects || []).map((p) => h('option', { value: p.id }, p.name)));
   sel.addEventListener('change', () => {
     if (!sel.value) return;
@@ -369,14 +369,14 @@ function draftItem(t, d) {
       const x = (dd.open_tasks || []).find((y) => y.id === t.id);
       if (x) {
         dd.open_tasks = dd.open_tasks.filter((y) => y.id !== t.id);
-        dd.pending = [...(dd.pending || []), { ...x, project_id: sel.value, project_name: p ? p.name : '', draft: false, status: 'pending' }];
+        dd.pending = [...(dd.pending || []), { ...x, project_id: sel.value === NO_PROJECT ? '' : sel.value, project_name: p ? p.name : '', draft: false, status: 'pending' }];
       }
     }).then((r) => { if (r.ok && !r.queued) toast('Sent for approval. It shows in My tasks until it is approved.'); });
   });
   return h('li', { class: 'task task-draft' },
     h('div', { class: 'task-row' },
       h('div', { class: 'task-text' }, h('p', { class: 'task-title' }, t.title),
-        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project to send it for approval.'),
+        h('p', { class: 'task-meta' }, h('span', { class: 'pill pill-muted' }, 'From your weekend plan'), ' Choose a project (or No project) to send it for approval.'),
         t.ai_estimate ? h('p', { class: 'task-meta' }, aiHint(t)) : null)),
     h('div', { class: 'row-actions' }, sel,
       h('button', {
@@ -399,6 +399,7 @@ function openItem(t, d) {
   return h('li', { class: 'task' },
     h('div', { class: 'task-row' },
       taskText(t),
+      h('div', { class: 'task-pills' }, // under the text on a phone
       dayRunning(d) ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'ostart-' + t.id, onclick: () => startTask(t) }, icon('play', 16), 'Start') : null,
       h('button', {
         type: 'button', class: 'btn btn-small btn-ghost', 'data-key': 'add-' + t.id,
@@ -406,7 +407,7 @@ function openItem(t, d) {
           dd.open_tasks = (dd.open_tasks || []).filter((x) => x.id !== t.id);
           dd.plan = [...(dd.plan || []), { ...t, hours_today: planHours(t), is_top3: false, logged_today_min: 0 }];
         })
-      }, icon('plus', 16), 'Add to today')));
+      }, icon('plus', 16), 'Add to today'))));
 }
 
 // ---- Plan mode ------------------------------------------------------------------------------
