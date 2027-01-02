@@ -103,70 +103,72 @@ export function slotText(from, to) {
 }
 
 const LAST = 'lastProject', USE = 'projectUse';
+export const NO_PROJECT = 'none'; // a task on its own (1.21)
 
 export const projectName = (p) => (p.client && p.client !== p.name ? `${p.name} (${p.client})` : p.name);
 
 /**
  * projectPicker(projects, { preset, hint }) →
- *   { el, select, get(), remember(), add(project) }
+ *   { el, select, get(), set(id), remember(), add(project), filter() }
  * preset: a project id to start on (for example "Split it"); otherwise the last one used.
+ * 1.21: "No project" (get() gives 'none') is always offered, for short tasks on their own.
  * Call remember() after the task was added, so the choice is kept for next time.
  */
 export function projectPicker(projects, { preset = '', hint = null } = {}) {
   const list = projects || [];
   const use = store.get(USE, {}) || {};
-  const select = h('select', { class: 'input' }, h('option', { value: '' }, 'Choose a project'),
-    list.map((p) => h('option', { value: p.id }, projectName(p))));
-  const has = (id) => list.some((p) => p.id === id);
+  const select = h('select', { class: 'input' });
+  const has = (id) => id === NO_PROJECT || list.some((p) => p.id === id);
   const last = store.get(LAST, '');
-  select.value = preset && has(preset) ? preset : has(last) ? last : '';
+  let shown = list, empty = '';
+  // What the person wants, kept while the list changes with the people ticked.
+  let want = preset && has(preset) ? preset : has(last) ? last : list.length ? '' : NO_PROJECT;
+  const fill = () => {
+    select.replaceChildren(h('option', { value: '' }, shown.length || !empty ? 'Choose a project' : empty), h('option', { value: NO_PROJECT }, 'No project'),
+      ...shown.map((p) => h('option', { value: p.id }, projectName(p))));
+    select.value = want === NO_PROJECT || shown.some((p) => p.id === want) ? want : '';
+  };
 
   const quick = h('div', { class: 'chips quick-projects', role: 'group', 'aria-label': 'Projects you use most' });
   const drawQuick = () => {
-    const top = list.filter((p) => use[p.id]).sort((a, b) => use[b.id] - use[a.id]).slice(0, 3);
-    quick.replaceChildren(...top.map((p) => {
+    const top = shown.filter((p) => use[p.id]).sort((a, b) => use[b.id] - use[a.id]).slice(0, 3);
+    quick.replaceChildren(...[{ id: NO_PROJECT, name: 'No project' }, ...top].map((p) => {
       const b = h('button', { type: 'button', class: 'chip' + (select.value === p.id ? ' chip-on' : ''), 'aria-pressed': String(select.value === p.id) }, p.name);
-      b.addEventListener('click', () => { select.value = p.id; drawQuick(); });
+      b.addEventListener('click', () => { want = select.value = p.id; drawQuick(); });
       return b;
     }));
-    quick.hidden = !top.length;
   };
-  select.addEventListener('change', drawQuick);
+  select.addEventListener('change', () => { want = select.value; drawQuick(); });
+  fill();
   drawQuick();
 
   const el = h('div', { class: 'stack-s' }, field('Project', select, hint), quick);
   return {
     el, select,
     get: () => select.value,
+    set(id) { want = id; fill(); drawQuick(); },
     remember() {
       if (!select.value) return;
-      use[select.value] = (use[select.value] || 0) + 1;
-      store.set(USE, use);
+      if (select.value !== NO_PROJECT) { use[select.value] = (use[select.value] || 0) + 1; store.set(USE, use); }
       store.set(LAST, select.value);
     },
     /** A project made just now (quick add): add it to the list and choose it. */
     add(p) {
       list.push(p);
-      select.append(h('option', { value: p.id }, projectName(p)));
-      select.value = p.id;
+      if (!shown.includes(p)) shown = [...shown, p];
+      want = p.id;
+      fill();
       drawQuick();
     },
     /**
      * Offer only some projects (for example only the chosen person's own).
      * keep(project) says which; empty: the message to show when none fit.
      */
-    filter(keep, empty = 'No projects') {
-      const shown = list.filter(keep);
-      const was = select.value;
-      select.replaceChildren(h('option', { value: '' }, shown.length ? 'Choose a project' : empty), ...shown.map((p) => h('option', { value: p.id }, projectName(p))));
-      select.value = shown.some((p) => p.id === was) ? was : shown.some((p) => p.id === last) ? last : '';
-      select.disabled = !shown.length;
-      quick.replaceChildren(...shown.filter((p) => use[p.id]).sort((a, b) => use[b.id] - use[a.id]).slice(0, 3).map((p) => {
-        const b = h('button', { type: 'button', class: 'chip' + (select.value === p.id ? ' chip-on' : ''), 'aria-pressed': String(select.value === p.id) }, p.name);
-        b.addEventListener('click', () => { select.value = p.id; this.filter(keep, empty); });
-        return b;
-      }));
-      quick.hidden = !quick.children.length;
+    filter(keep, none = 'No projects') {
+      shown = list.filter(keep);
+      empty = none;
+      fill();
+      drawQuick();
     }
   };
 }
@@ -175,7 +177,7 @@ export function projectPicker(projects, { preset = '', hint = null } = {}) {
  * "New project" for the manager's Assign form. onAdded(project) runs after it is saved.
  * Saved straight away (it needs the server's answer), so it works only online.
  */
-export function quickProject(onAdded, { member = false, people = null, open: startOpen = false } = {}) {
+export function quickProject(onAdded, { member = false, people = null, names = [], open: startOpen = false } = {}) {
   const name = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Project name' });
   const client = h('input', { class: 'input', type: 'text', maxlength: '80', placeholder: 'Client (optional)' });
   const type = chips({ label: 'Type', options: PROJECT_TYPES, value: 'client' });
@@ -186,10 +188,11 @@ export function quickProject(onAdded, { member = false, people = null, open: sta
   const plan = h('div', { class: 'row-2' }, field('Deadline (optional)', due), field('Hours budget (optional)', budget));
   const perDay = field('About how many hours a day? (optional)', daily, 'For long work with no fixed total.');
   const err = h('p', { class: 'form-error', role: 'alert' });
+  const lead = member ? null : leaderPick(); // 1.21: several people share it, so one of them leads
   const group = member ? teamPicker() : null; // 1.16: just me, or with teammates
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-small' }, 'Add project');
   // A member's new project waits for approval; they can add tasks to it meanwhile (those wait too).
-  const box = h('div', { class: 'ai-box', hidden: true }, field('New project', name), client, group ? group.el : null, type.el, plan, perDay,
+  const box = h('div', { class: 'ai-box', hidden: true }, field('New project', name), client, group ? group.el : null, lead ? lead.el : null, type.el, plan, perDay,
     member ? h('p', { class: 'small muted' }, 'It waits for approval. You can add tasks to it now; they wait too.') : null,
     err, h('div', { class: 'row-actions' }, save));
   const open = h('button', { type: 'button', class: 'btn-link small' }, '+ New project');
@@ -201,10 +204,11 @@ export function quickProject(onAdded, { member = false, people = null, open: sta
     const members = people ? people() : [];
     if (!member && !members.length) { err.textContent = 'Tick who the task is for first: the project will be theirs.'; return; }
     if (group && group.check()) { err.textContent = group.check(); return; }
+    if (lead && lead.check()) { err.textContent = lead.check(); return; }
     save.disabled = true;
     try {
       const r = await api.send(member ? 'addProject' : 'mgrSaveProject', { name: name.value.trim(), client: client.value.trim(), type: type.get(),
-        due_date: due.value, budget_h: budget.value.trim(), daily_h: daily.value.trim(), members: member ? group.get() : members });
+        due_date: due.value, budget_h: budget.value.trim(), daily_h: daily.value.trim(), members: member ? group.get() : members, ...(lead && lead.get() ? { leader: lead.get() } : {}) });
       onAdded(r.project);
       name.value = ''; client.value = ''; due.value = ''; budget.value = ''; daily.value = '';
       box.hidden = true; open.textContent = '+ New project';
@@ -212,14 +216,37 @@ export function quickProject(onAdded, { member = false, people = null, open: sta
     save.disabled = false;
   });
   if (startOpen) { box.hidden = false; open.hidden = true; }
-  return h('div', { class: 'stack-s' }, open, box);
+  const el = h('div', { class: 'stack-s' }, open, box);
+  /** The people ticked in the form changed: offer them as leader. */
+  el.refresh = () => { if (!lead) return; const ids = people ? people() : []; lead.show(Array.isArray(ids) ? names.filter((x) => ids.includes(x.id)) : []); };
+  el.refresh();
+  return el;
+}
+
+/** "Group leader": one of the people on a group project. show(people) offers them; hidden for fewer than two. */
+function leaderPick(value = '') {
+  const select = h('select', { class: 'input' });
+  const el = field('Group leader', select, 'Gives out the tasks and follows them in this project. You can still see and change everything.');
+  el.hidden = true;
+  let want = value;
+  select.addEventListener('change', () => { want = select.value; });
+  return {
+    el,
+    show(list) {
+      el.hidden = list.length < 2;
+      select.replaceChildren(h('option', { value: '' }, 'Choose the leader'), ...list.map((x) => h('option', { value: x.id }, x.name)));
+      select.value = list.some((x) => x.id === want) ? want : '';
+    },
+    get: () => (el.hidden ? '' : select.value),
+    check: () => (!el.hidden && !select.value ? 'Please choose the group leader.' : '')
+  };
 }
 
 /** "Who works on it?" for a member's new project: just me, or a group (tick teammates). get(): the teammates' ids. */
 function teamPicker() {
   const on = new Set();
   const list = h('div', { class: 'pick-list', role: 'group', 'aria-label': 'Teammates on this project', hidden: true }, h('p', { class: 'muted small' }, 'Loading…'));
-  const hint = h('p', { class: 'field-hint', hidden: true }, 'Everyone on it sees each other\'s tasks in this project and can write to each other.');
+  const hint = h('p', { class: 'field-hint', hidden: true }, 'You lead it: you give out the tasks and follow them. Everyone on it sees each other\'s tasks in this project and can write to each other.');
   let loaded = false;
   const kind = chips({ label: 'Who works on it?', value: 'me', options: [{ key: 'me', label: 'Just me' }, { key: 'group', label: 'Group project' }], onChange: async (v) => {
     list.hidden = hint.hidden = v !== 'group';
@@ -289,7 +316,8 @@ export function projectList(projects, opts) {
     h('div', { class: 'person-main' }, h('p', { class: 'person-name' }, p.name, p.whole_team ? h('span', { class: 'pill' }, 'Whole team') : (p.people_names || []).length > 1 ? h('span', { class: 'pill' }, 'Group project') : null, p.demo ? h('span', { class: 'pill' }, 'Demo') : null,
         p.pending ? h('span', { class: 'pill pill-warn' }, 'Waiting for approval') : null, p.declined ? h('span', { class: 'pill pill-muted' }, 'Declined') : null),
       p.created_by_name ? h('p', { class: 'small muted' }, `Added by ${p.created_by_name}`) : null,
-      h('p', { class: 'small muted' }, p.client || 'No client'), p.whole_team ? h('p', { class: 'small muted' }, 'Everyone is on it. Each person sees only their own tasks.') : (p.people_names || []).length ? h('p', { class: 'small muted' }, 'On it: ' + p.people_names.join(', ')) : null, overview(p)),
+      h('p', { class: 'small muted' }, p.client || 'No client'), p.whole_team ? h('p', { class: 'small muted' }, 'Everyone is on it. Each person sees only their own tasks.') : (p.people_names || []).length ? h('p', { class: 'small muted' }, 'On it: ' + p.people_names.join(', ')) : null,
+      p.group && !p.archived ? h('p', { class: 'small' + (p.leader_name ? ' muted' : '') }, p.leader_name ? `Led by ${p.leader_name}` : 'No group leader yet. Tap Edit to choose one.') : null, overview(p)),
     h('div', { class: 'person-actions' },
       h('span', { class: 'pill' + (p.type === 'client' ? ' pill-accent' : ' pill-muted') }, typeLabel(p.type)),
       p.archived ? h('span', { class: 'pill pill-muted' }, 'Archived') : null,
@@ -307,15 +335,18 @@ export function projectSheet(p, onSaved, people = []) {
     if (v === 'one' && on.size > 1) { const keep = [...on][0]; on.forEach((id) => { if (id !== keep) { on.delete(id); if (boxes.get(id)) boxes.get(id).checked = false; } }); }
     tell();
   } }) : null;
+  const lead = leaderPick((p && p.leader_id) || ''); // 1.21
+  const offer = () => lead.show(kind && kind.get() === 'group' ? people.filter((x) => on.has(x.id)) : []);
   const kindHint = h('p', { class: 'field-hint' });
-  const tell = () => { if (pickPeople) pickPeople.hidden = kind.get() === 'team'; kindHint.textContent = kind.get() === 'team' ? 'Everyone gets this project, and new people are added by themselves. It is not shared: each person sees only their own tasks. You see everyone\'s.' : kind.get() === 'group' ? 'Tick everyone on it. They see each other\'s tasks in this project and can write to each other.' : 'Tick the person. Only they see it and get tasks in it.'; };
+  const tell = () => { offer(); if (pickPeople) pickPeople.hidden = kind.get() === 'team'; kindHint.textContent = kind.get() === 'team' ? 'Everyone gets this project, and new people are added by themselves. It is not shared: each person sees only their own tasks. You see everyone\'s.' : kind.get() === 'group' ? 'Tick everyone on it. They see each other\'s tasks in this project and can write to each other.' : 'Tick the person. Only they see it and get tasks in it.'; };
   const pickPeople = people.length ? h('div', { class: 'pick-list', role: 'group', 'aria-label': 'People on this project' }, people.map((x) => {
     const box = h('input', { type: 'checkbox', checked: on.has(x.id) });
     boxes.set(x.id, box);
     box.addEventListener('change', () => {
-      if (!box.checked) { on.delete(x.id); return; }
+      if (!box.checked) { on.delete(x.id); offer(); return; }
       if (kind.get() === 'one') { on.forEach((id) => { if (boxes.get(id)) boxes.get(id).checked = false; }); on.clear(); }
       on.add(x.id);
+      offer();
     });
     return h('label', { class: 'pick' }, box, h('span', null, x.name, h('span', { class: 'small muted' }, ` ${x.role_label || ''}`)));
   })) : null;
@@ -335,7 +366,7 @@ export function projectSheet(p, onSaved, people = []) {
       h('p', { class: 'field-hint' }, 'Client: work for a client (counts as client hours). Internal: our own work. Learning: courses and practice. Other: anything else.'),
       field('Deadline (optional)', due), field('Hours budget (optional)', budget, 'All hours logged on the project count against it. You get a warning at 90%.'),
       field('About how many hours a day? (optional)', daily, 'For long work with no fixed total. The list shows the hours on it today and in total.'),
-      kind ? kind.el : null, pickPeople, kind ? kindHint : null,
+      kind ? kind.el : null, pickPeople, kind ? kindHint : null, lead.el,
       archived, err],
     actions: [{ label: 'Cancel' }, {
       label: 'Save', kind: 'primary', onClick: async () => {
@@ -343,10 +374,11 @@ export function projectSheet(p, onSaved, people = []) {
         if (!name.value.trim()) { err.textContent = 'Please enter the project name.'; return false; }
         if (pickPeople && kind.get() !== 'team' && !on.size && !archivedInput.checked) { err.textContent = 'Please tick who this project is for (at least one person).'; return false; }
         if (kind && kind.get() === 'group' && on.size < 2 && !archivedInput.checked) { err.textContent = 'A group project needs two or more people. Tick one more, or choose One person.'; return false; }
+        if (lead.check() && !archivedInput.checked) { err.textContent = lead.check(); return false; }
         try {
           const r = await api.send('mgrSaveProject', { id: p ? p.id : '', name: name.value.trim(), client: client.value.trim(),
             type: type.get(), archived: p ? archivedInput.checked : false, due_date: due.value, budget_h: budget.value.trim(), daily_h: daily.value.trim(),
-            ...(pickPeople ? { members: kind.get() === 'team' ? 'team' : [...on] } : {}) });
+            ...(pickPeople ? { members: kind.get() === 'team' ? 'team' : [...on], ...(lead.get() ? { leader: lead.get() } : {}) } : {}) });
           onSaved(r.project);
           toast(p ? 'Project saved.' : 'Project added.');
           return true;
