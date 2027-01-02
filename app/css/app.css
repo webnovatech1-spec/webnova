@@ -1551,3 +1551,49 @@ body::before { content: ''; position: fixed; z-index: -1; pointer-events: none; 
   .pair-item { flex-direction: column; align-items: stretch; }
   .pair-btns .btn { flex: 1; }
 }
+
+/* ---- 1.21: every phone size ------------------------------------------------------------------- */
+.lead-people { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 14px; }
+.lead-people p { margin: 0 0 4px; }
+.lead-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lead-name .pill, .task-title .pill, .person-name .pill, .person-actions .pill { margin-left: 0; }
+.task-title .pill, .person-name .pill { margin-left: 6px; }
+@media (max-width: 640px) {
+  /* The name always has the whole line; buttons and labels sit under it. */
+  .task-row { flex-wrap: wrap; }
+  .task-row > .task-text { flex: 1 1 60%; }
+  .task-row > .task-pills { width: 100%; justify-content: flex-start; }
+  .task-pills > .pill, .task-pills > .btn { max-width: 100%; }
+  /* A label moved to a new line starts at the edge, like the text above it. */
+  .task-title, .person-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .task-title .pill, .person-name .pill { margin-left: 0; }
+  /* Page titles: the button goes under the title, full width; two share the line. */
+  .page-header .btn:not(.btn-icon) { flex: 1 1 auto; justify-content: center; }
+  .filters > .input, .filters > select.input { flex: 1 1 100%; width: 100%; min-width: 0; }
+  .person-actions .btn { flex: 1 1 auto; justify-content: center; margin-left: 0; }
+  .person-actions select.input { flex: 1 1 100%; width: 100%; }
+  .task-group > summary { position: relative; padding-right: 28px; }
+  .task-group > summary .task-text { flex: 1 1 100%; }
+  .task-group > summary > svg { position: absolute; right: 0; top: 12px; }
+}
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 640px) { .page-actions:has(.btn-primary) { width: 100%; } }
+@media (max-width: 640px) {
+  .person-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .input-compact { min-width: 0; max-width: 100%; flex: 1 1 160px; }
+  .today-head { flex-wrap: wrap; gap: 2px 12px; }
+  .target-row .input { max-width: 110px; flex: none; }
+  .target-row label { min-width: 0; flex: 1; }
+}
+/* Small phones: label above its value, so long values are never a thin column. */
+@media (max-width: 400px) {
+  .facts.facts-compact { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .facts.facts-compact dd { margin-bottom: 10px; }
+}
+.pick { flex: none; padding-block: 6px; line-height: 1.35; } /* never squeezed: the list scrolls */
+@media (max-width: 400px) { .need-head { flex-wrap: wrap; } .need-head p { flex: 1 1 calc(100% - 30px); } .need-head .pill { margin-left: 26px; } }
+@media (max-width: 345px) {
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .facts dd { margin-bottom: 10px; }
+  .acts .act, .acts button { font-size: 11.5px; padding-inline: 2px; letter-spacing: -.01em; }
+}
